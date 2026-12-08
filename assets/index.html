@@ -14,6 +14,12 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.28/dist/katex.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/markdown-it-texmath@1.0.0/css/texmath.css">
 
+    <!-- mermaid, the module script's one source of its URL: the script
+         imports it dynamically, which starts only once its static import has
+         loaded, so the preload fetches it beside that import instead -->
+    <link id="mermaid-module" rel="modulepreload"
+        href="https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.esm.min.mjs">
+
     <style>
         /* ── CSS Variables ─────────────────────────────────────────────── */
         :root {
@@ -902,8 +908,9 @@
         // Imported dynamically: a static import that fails to load or to
         // parse (mermaid 12 needs Safari 17.4 or newer) stops this whole
         // module, so the page would preview nothing. Null when it failed,
-        // and a diagram then shows as its source.
-        const mermaidLoad = import('https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.esm.min.mjs').then(
+        // and a diagram then shows as its source. The URL is the preload's
+        // in the head, so the two cannot name different files.
+        const mermaidLoad = import(document.getElementById('mermaid-module').href).then(
             (m) => m.default,
             (e) => {
                 console.error('[mdkite] mermaid did not load; diagrams show as their source:', e);
