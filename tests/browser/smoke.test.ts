@@ -319,6 +319,83 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
     if (!pushed) {
       throw new Error(`the plugin's own reload push never reached the page; reloads seen: ${JSON.stringify(reloads)}`);
     }
+
+    // The zoomed diagram follows an edit to its own source and to no other:
+    // lines added above it move its source line and its block id, and a
+    // lookup by either found the diagram above. It runs inside this test
+    // because make test-browser admits one.
+    const setLines = (lines: string[]) =>
+      remoteExpr(`nvim_buf_set_lines(0, 0, -1, v:false, [${lines.map((l) => `'${l.replace(/'/g, "''")}'`).join(", ")}])`);
+    const zoomed = () =>
+      within(
+        5_000,
+        "reading the overlay",
+        page!.evaluate(() =>
+          [...document.querySelectorAll("#overlay.active #overlay-panzoom-inner svg g.node")]
+            .map((n) => (n.textContent ?? "").trim())
+            .sort()
+            .join(" "),
+        ),
+      );
+    const above = ["```mermaid", "graph TD", "  X-->Y", "```", ""];
+    await setLines([...above, "```mermaid", "graph TD", "  A-->B", "```"]);
+    await page!
+      .waitForFunction(() => document.querySelectorAll("#content .mermaid-block.mermaid-rendered svg").length === 2, null, {
+        timeout: 15_000,
+      })
+      .catch(() => {
+        throw new Error("the two diagrams never rendered within 15000 ms");
+      });
+    await page!.locator("#content .mermaid-block").nth(1).locator(".mermaid-expand-btn").click({ timeout: 5_000 });
+    expect(await zoomed()).toBe("A B");
+    await page!.click("#ovZoomIn", { timeout: 5_000 });
+    const zoom = await page!.textContent("#ovZoomReset");
+    const filler = Array.from({ length: 12 }, (_, i) => [`filler ${i}`, ""]).flat();
+    await setLines([...above, ...filler, "```mermaid", "graph TD", "  A-->B", "  B-->C", "```"]);
+    await page!
+      .waitForFunction(
+        () => [...document.querySelectorAll("#overlay-panzoom-inner svg g.node")].some((n) => n.textContent?.trim() === "C"),
+        null,
+        { timeout: 15_000 },
+      )
+      .catch(async () => {
+        throw new Error(`the zoomed diagram never showed its new node within 15000 ms; the overlay shows ${await zoomed()}`);
+      });
+    expect(await zoomed()).toBe("A B C");
+    expect(await page!.textContent("#ovZoomReset")).toBe(zoom);
+    // A diagram inserted above moves the zoomed one to another place, so a
+    // lookup by place alone would show X Y: the overlay keeps its render.
+    const inserted = ["```mermaid", "graph TD", "  P-->Q", "```", ""];
+    await setLines([...inserted, ...above, ...filler, "```mermaid", "graph TD", "  A-->B", "  B-->C", "```"]);
+    await page!
+      .waitForFunction(
+        () =>
+          document.querySelectorAll("#content .mermaid-block").length === 3 &&
+          !document.querySelector("#content .mermaid-block:not(.mermaid-rendered)"),
+        null,
+        { timeout: 15_000 },
+      )
+      .catch(() => {
+        throw new Error("the inserted diagram never rendered within 15000 ms");
+      });
+    expect(await zoomed()).toBe("A B C");
+    // With the zoomed diagram deleted, the overlay keeps its last render.
+    // A sync redraws the overlay right after its last diagram render, with
+    // no task between, so once one rendered block is left it had its chance.
+    await setLines(above);
+    await page!
+      .waitForFunction(
+        () =>
+          document.querySelectorAll("#content .mermaid-block").length === 1 &&
+          !document.querySelector("#content .mermaid-block:not(.mermaid-rendered)"),
+        null,
+        { timeout: 15_000 },
+      )
+      .catch(() => {
+        throw new Error("deleting the zoomed diagram never reached the page within 15000 ms");
+      });
+    expect(await zoomed()).toBe("A B C");
+
     // A CDN library that failed to load, or answered 400 and up (a 503 on a
     // renderer dependency passed before), is a gate failure with its URL
     // named, not a flake to retry blind; a clean run has none (measured).
