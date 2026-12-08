@@ -691,6 +691,14 @@
             height: auto;
         }
 
+        /* A diagram shown as its source (mermaid did not load) spans the
+           block as a code block does, where a drawing is centered */
+        #content .mermaid-svg-wrap > .code-wrap {
+            flex: 1 1 auto;
+            min-width: 0;
+            margin: 0;
+        }
+
         .mermaid-block .mermaid-expand-btn {
             position: absolute;
             top: 8px;
@@ -1212,6 +1220,7 @@
         // ── Mermaid rendering ─────────────────────────────────────────
         const lastGoodSvg = {};
 
+        // Shown as a fenced code block is, badge and copy button included.
         // Marked rendered, so a sync keeps the block while its source is
         // unchanged, as it keeps a drawn diagram.
         function showMermaidSource(block, wrap, source) {
@@ -1221,8 +1230,13 @@
             const code = document.createElement('code');
             code.textContent = source;
             pre.appendChild(code);
-            wrap.textContent = '';
-            wrap.appendChild(pre);
+            const badge = document.createElement('span');
+            badge.className = 'code-lang';
+            badge.textContent = 'mermaid';
+            const codeWrap = document.createElement('div');
+            codeWrap.className = 'code-wrap';
+            codeWrap.append(badge, pre);
+            wrap.replaceChildren(codeWrap);
             block.querySelector('.mermaid-expand-btn')?.remove();
             let note = block.querySelector('.mermaid-error');
             if (!note) {
@@ -1230,8 +1244,13 @@
                 note.className = 'mermaid-error';
                 block.appendChild(note);
             }
-            note.textContent = 'Mermaid could not run in this browser, so the diagram shows as its source.';
+            // The cause may be the browser, the network or the file: the
+            // console names it.
+            note.textContent = 'Mermaid did not load, so the diagram shows as its source.';
             block.classList.add('mermaid-rendered');
+            // A theme toggle redraws the block outside a sync, whose own
+            // pass would add the button.
+            attachCopyButtons();
         }
 
         async function renderMermaidBlock(block) {
