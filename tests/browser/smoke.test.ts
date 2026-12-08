@@ -339,10 +339,14 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       );
     const above = ["```mermaid", "graph TD", "  X-->Y", "```", ""];
     await setLines([...above, "```mermaid", "graph TD", "  A-->B", "```"]);
+    // The drawings alone: each block's expand button holds an svg too, so a
+    // count of every svg reads 2 once one diagram has drawn.
     await page!
-      .waitForFunction(() => document.querySelectorAll("#content .mermaid-block.mermaid-rendered svg").length === 2, null, {
-        timeout: 15_000,
-      })
+      .waitForFunction(
+        () => document.querySelectorAll("#content .mermaid-block.mermaid-rendered .mermaid-svg-wrap > svg").length === 2,
+        null,
+        { timeout: 15_000 },
+      )
       .catch(() => {
         throw new Error("the two diagrams never rendered within 15000 ms");
       });
