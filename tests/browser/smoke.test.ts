@@ -483,7 +483,9 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       ...DISGUISED.map(([name]) => [`[${name}](${name})`, ""]).flat(),
       "[page](page.html)", "", "[web](https://example.invalid/far.md)", "", "[abs](/abs/x.md)", "",
       "[proto](//example.invalid/proto.md)", "",
-      '<a href="./sibling.md" target="_blank">blank</a> <a href="sibling.md?download" download>dl</a>',
+      '<a href="./sibling.md" target="_blank">blank</a> <a href="sibling.md?download" download>dl</a>', "",
+      '<a href=" //example.invalid/spaced.md">spaced</a> <a href="\\\\example.invalid\\bs.md">bs</a>', "",
+      '<a href="sub\\nested.md">backslashed</a>',
     ];
     const heading = (p: Page, text: string, what: string, ms = 15_000) =>
       p.waitForFunction((t) => document.querySelector("#content h1")?.textContent === t, text, { timeout: ms }).catch(async () => {
@@ -751,13 +753,22 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       throw new Error(`Back did not restore the live scroll ${liveY}; it is at ${(await view()).y}`);
     });
 
+    // A raw-HTML href is read as the URL parser reads it: a backslash in a
+    // relative path is a slash, so sub\nested.md opens sub/nested.md.
+    await page!.locator("#content").getByRole("link", { name: "backslashed", exact: true }).click({ timeout: 5_000 });
+    await heading(page!, "Nested", "a relative link written with a backslash");
+    expect((await view()).header).toBe("sub/nested.md");
+    await page!.goBack({ timeout: 10_000 });
+    await heading(page!, "Links", "Back from the link written with a backslash");
+
     // Every other link keeps the browser's own handling, as on main: a file
     // of another kind, a URL, a path from the server's root or from another
-    // host, and a Markdown link clicked with a modifier, or that names a
-    // target or a download. Each leaves for its address, a navigation
-    // answered 204 so that the page stays, or a download, and none goes
-    // through the asset route, carries the token or changes the page or its
-    // history.
+    // host (in raw HTML too, behind a leading space or written with
+    // backslashes, which the URL parser reads past), and a Markdown link
+    // clicked with a modifier, or that names a target or a download. Each
+    // leaves for its address, a navigation answered 204 so that the page
+    // stays, or a download, and none goes through the asset route, carries
+    // the token or changes the page or its history.
     const origin = new URL(url).origin;
     const failedFrom = failedRequests.length;
     const context = page!.context();
@@ -789,6 +800,8 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
         ["web", {}, "https://example.invalid/far.md"],
         ["abs", {}, `${origin}/abs/x.md`],
         ["proto", {}, "http://example.invalid/proto.md"],
+        ["spaced", {}, "http://example.invalid/spaced.md"],
+        ["bs", {}, "http://example.invalid/bs.md"],
         ["blank", {}, `${origin}/sibling.md`],
         ["dl", {}, `${origin}/sibling.md?download`],
         ["sibling", { modifiers: ["ControlOrMeta"] }, `${origin}/sibling.md`],

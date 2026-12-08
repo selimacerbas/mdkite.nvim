@@ -1054,8 +1054,8 @@
         let sseConnected = false;
         const loadedPacks = new Set();
 
-        // The linked document on screen, { path }, or null while the
-        // live preview is (the section Linked documents says how one opens).
+        // The linked document the page shows, { path }, or null for the
+        // live preview (the section Linked documents says how one opens).
         let shown = null;
         // The linked document #content holds, { path }, or null when it
         // holds the live preview: it lags shown on a return until the live
@@ -1926,13 +1926,27 @@
 
         const dirOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
-        // A relative link to a Markdown file as { name, path, fragment }:
-        // name decoded once (#47's rule, which images follow), path that
-        // name from the asset root read from the folder base (null when
-        // it climbs above the root). The query and the fragment are split
-        // off first, as the name of no file. Null for any other link.
+        // An href as the URL parser reads it before it resolves one: C0
+        // controls and spaces trimmed from both ends, every tab and newline
+        // dropped, and a backslash before the query or the fragment read as
+        // a slash, as in an http address. A raw-HTML href such as
+        // ' //host/x.md' or '\\host\x.md' is then classed as the address
+        // the browser follows, another host's. markdown-it's hrefs hold none
+        // of these characters raw.
+        function asParsed(href) {
+            const h = href.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+            const end = h.search(/[?#]/);
+            return (end < 0 ? h : h.slice(0, end)).replace(/\\/g, '/') + (end < 0 ? '' : h.slice(end));
+        }
+
+        // A relative link to a Markdown file as { name, path, fragment },
+        // from an href asParsed has read: name decoded once (#47's rule,
+        // which images follow), path that name from the asset root read
+        // from the folder base (null when it climbs above the root). The
+        // query and the fragment are split off first, as the name of no
+        // file. Null for any other link.
         function markdownTarget(href, base) {
-            if (!href || /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|\/|#|\?)/.test(href)) return null;
+            if (!href || /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[\/#?])/.test(href)) return null;
             const hash = href.indexOf('#');
             const fragment = hash < 0 ? '' : href.slice(hash + 1);
             const rest = hash < 0 ? href : href.slice(0, hash);
@@ -2081,7 +2095,7 @@
             if (!a || !contentEl.contains(a) || a.hasAttribute('download')) return;
             const target = a.getAttribute('target');
             if (target && target !== '_self') return;
-            const href = a.getAttribute('href');
+            const href = asParsed(a.getAttribute('href'));
             if (href.startsWith('#')) {
                 // The live preview keeps the browser's jump; in a linked
                 // document the jump would add an entry that reads as the
