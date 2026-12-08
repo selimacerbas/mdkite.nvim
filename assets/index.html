@@ -977,6 +977,12 @@
         let ovZoom = 1;
         let ovFitMode = 'width';
         let ovDragging = false, ovStartX = 0, ovStartY = 0, ovStartL = 0, ovStartT = 0;
+        // Which diagram the overlay is showing, so live edits can refresh it:
+        // its position among the page's mermaid blocks, and each block's
+        // source when that position was last known to hold it.
+        let ovBlockIndex = -1;
+        let ovBlockSources = [];
+        let ovBlockLost = false;
 
         const setStatus = (t) => { if (statusEl) statusEl.textContent = t || ''; };
         const nowTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -1010,9 +1016,10 @@
             });
         }
 
-        themeBtn.addEventListener('click', () => {
+        themeBtn.addEventListener('click', async () => {
             applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
-            renderAllMermaidBlocks();
+            await renderAllMermaidBlocks();
+            refreshOverlayFromBlock();
         });
 
         // ── Markdown-it setup ─────────────────────────────────────────
@@ -1350,6 +1357,10 @@
 
                 attachCopyButtons();
 
+                // The overlay holds a copy of one diagram's SVG, so a sync
+                // would leave it stale while zoomed in. Redraw it in place.
+                refreshOverlayFromBlock();
+
                 setStatus('Updated ' + nowTime());
             } catch (e) {
                 console.error('[mdkite] render error:', e);
@@ -1438,22 +1449,27 @@
         }
 
         // ── Expand overlay (fullscreen diagram zoom/pan) ──────────────
-        function openOverlay(svgHtml) {
+        function overlayBaseSize(svg) {
+            if (!svg) return;
+            const vb = svg.getAttribute('viewBox');
+            if (vb) {
+                const parts = vb.trim().split(/\s+/).map(Number);
+                if (parts.length === 4) { ovBaseW = parts[2]; ovBaseH = parts[3]; return; }
+            }
+            ovBaseW = parseFloat(svg.getAttribute('width')) || 800;
+            ovBaseH = parseFloat(svg.getAttribute('height')) || 600;
+        }
+
+        function openOverlay(svgHtml, block) {
+            const blocks = [...contentEl.querySelectorAll('.mermaid-block')];
+            ovBlockIndex = blocks.indexOf(block);
+            ovBlockSources = blocks.map((el) => el.dataset.mermaidSource);
+            ovBlockLost = false;
             ovSvgSource = svgHtml;
             overlayPanzoomInner.innerHTML = svgHtml;
             overlay.classList.add('active');
 
-            const svg = overlayPanzoomInner.querySelector('svg');
-            if (svg) {
-                const vb = svg.getAttribute('viewBox');
-                if (vb) {
-                    const parts = vb.trim().split(/\s+/).map(Number);
-                    if (parts.length === 4) { ovBaseW = parts[2]; ovBaseH = parts[3]; }
-                } else {
-                    ovBaseW = parseFloat(svg.getAttribute('width')) || 800;
-                    ovBaseH = parseFloat(svg.getAttribute('height')) || 600;
-                }
-            }
+            overlayBaseSize(overlayPanzoomInner.querySelector('svg'));
 
             ovZoom = 1;
             ovFitMode = 'width';
@@ -1464,6 +1480,66 @@
         function closeOverlay() {
             overlay.classList.remove('active');
             overlayPanzoomInner.innerHTML = '';
+            ovBlockIndex = -1;
+            ovBlockSources = [];
+            ovBlockLost = false;
+        }
+
+        // Block ids are token indexes (mmd-N) or count only the fences mmdr
+        // rendered (mmd-rust-N), and source lines move with any edit above,
+        // so each can name a neighbour. The zoomed block is the one at its
+        // position while the count holds and at most one block's source
+        // changed since the last match; past that, a diagram was added,
+        // removed or moved, and it is found again only when the count is back
+        // and its position holds the one copy of its last source. Else null.
+        function overlayBlock() {
+            const blocks = [...contentEl.querySelectorAll('.mermaid-block')];
+            const sources = blocks.map((el) => el.dataset.mermaidSource);
+            const was = ovBlockSources;
+            const held = was[ovBlockIndex];
+            const same = sources.length === was.length && (ovBlockLost
+                ? sources[ovBlockIndex] === held && sources.filter((s) => s === held).length === 1
+                : sources.filter((s, i) => s !== was[i]).length <= 1);
+            ovBlockLost = !same;
+            if (!same) return null;
+            ovBlockSources = sources;
+            return blocks[ovBlockIndex];
+        }
+
+        // Redraw the zoomed diagram after its source changed. Zoom level and
+        // fit mode are kept; the pan position is kept as a fraction of the
+        // scrollable range so the same region stays in view as it grows.
+        function refreshOverlayFromBlock() {
+            if (!overlay.classList.contains('active') || ovBlockIndex < 0) return;
+            const block = overlayBlock();
+            // Unsure which block is the zoomed one, or it holds no render of
+            // its current source (still rendering, or broken, when the wrap
+            // can show the last good SVG of another diagram that had its id):
+            // keep the last render on screen rather than switch or blank it.
+            if (!block || !block.classList.contains('mermaid-rendered') || block.classList.contains('mermaid-errored')) return;
+
+            const wrap = block.querySelector('.mermaid-svg-wrap');
+            const svg = wrap && wrap.querySelector('svg');
+            if (!svg) return;
+
+            const html = svg.outerHTML;
+            if (html === ovSvgSource) return;
+
+            const maxX = overlayPanzoom.scrollWidth - overlayPanzoom.clientWidth;
+            const maxY = overlayPanzoom.scrollHeight - overlayPanzoom.clientHeight;
+            const fx = maxX > 0 ? overlayPanzoom.scrollLeft / maxX : 0;
+            const fy = maxY > 0 ? overlayPanzoom.scrollTop / maxY : 0;
+
+            ovSvgSource = html;
+            overlayPanzoomInner.innerHTML = html;
+            overlayBaseSize(overlayPanzoomInner.querySelector('svg'));
+            if (ovFitMode === 'none') applyOverlayZoom();
+            else updateOverlayFit();
+
+            const newMaxX = overlayPanzoom.scrollWidth - overlayPanzoom.clientWidth;
+            const newMaxY = overlayPanzoom.scrollHeight - overlayPanzoom.clientHeight;
+            overlayPanzoom.scrollLeft = fx * Math.max(0, newMaxX);
+            overlayPanzoom.scrollTop = fy * Math.max(0, newMaxY);
         }
 
         function applyOverlayZoom() {
@@ -1562,7 +1638,7 @@
             const wrap = block.querySelector('.mermaid-svg-wrap');
             if (!wrap) return;
             const svg = wrap.innerHTML;
-            if (svg) openOverlay(svg);
+            if (svg) openOverlay(svg, block);
         });
 
         // Re-apply scroll when layout shifts (images loading, etc.)
