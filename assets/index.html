@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="__THEME__" data-bottom-padding="__BOTTOM_PADDING__" data-mermaid-elk="__MERMAID_ELK__" data-live-token="__LIVE_TOKEN__" data-yaml-mode="__YAML_MODE__" data-allow-html="__ALLOW_HTML__" data-source-path="__SOURCE_PATH__">
+<html lang="en" data-theme="__THEME__" data-bottom-padding="__BOTTOM_PADDING__" data-mermaid-elk="__MERMAID_ELK__" data-live-token="__LIVE_TOKEN__" data-yaml-mode="__YAML_MODE__" data-allow-html="__ALLOW_HTML__">
 
 <head>
     <meta charset="utf-8" />
@@ -944,8 +944,8 @@
         const headerPath = $('header-path');
         const headerPathText = headerPath && headerPath.querySelector('.header-path-text');
 
-        // Set the centered header filename. Used by the baked path on first
-        // paint and by the 'source' SSE event.
+        // Set the centered header filename, as text: a file name is never
+        // markup. sync() calls it with the name read beside the content.
         function setHeaderPath(p) {
             if (!headerPath || !headerPathText) return;
             if (!p) {
@@ -1336,12 +1336,36 @@
             }
         }
 
+        // The name of the file whose content the page shows. Neovim writes
+        // the source_name sidecar beside content.md with every content
+        // write, so reading it with each content fetch keeps the header on
+        // whichever buffer wrote last; "" hides the header.
+        async function fetchSourceName() {
+            try {
+                const resp = await fetch(withToken('source_name?ts=' + Date.now()), { cache: 'no-store' });
+                return resp.ok ? await resp.text() : '';
+            } catch (_) {
+                return '';
+            }
+        }
+
+        // A reload can arrive while an earlier sync's fetches are in flight;
+        // the later sync read both files later, so an earlier one that
+        // resolves after it is dropped, its name with its text, and the
+        // header never goes back to a name the content has moved past.
+        let syncSeq = 0;
+
         async function sync(initial = false) {
-            const text = await fetchContent();
+            const seq = ++syncSeq;
+            const [text, sourceName] = await Promise.all([fetchContent(), fetchSourceName()]);
+            if (seq !== syncSeq) return;
             if (text == null) {
                 if (initial) setStatus('Waiting for content...');
                 return;
             }
+            // Before the unchanged-text return: two files with the same text
+            // still name two files.
+            setHeaderPath(sourceName);
             if (!initial && text === lastContent) return;
             lastContent = text;
 
@@ -1458,14 +1482,6 @@
             const evtSource = new EventSource(withToken('/__live/events'));
             evtSource.addEventListener('reload', async () => {
                 await sync(false);
-            });
-            // Source filename for the live preview (start and buffer-switch
-            // retargets). Drives the centered header.
-            evtSource.addEventListener('source', (event) => {
-                try {
-                    const data = JSON.parse(event.data);
-                    setHeaderPath(data.path || '');
-                } catch (_) {}
             });
             evtSource.addEventListener('scroll', (event) => {
                 if (scrollSyncPaused) return;
@@ -1637,12 +1653,6 @@
                     mermaid.registerLayoutLoaders(elkLayouts.default || elkLayouts);
                 }
                 applyTheme(currentTheme);
-
-                // Show the baked source path on first paint, before SSE
-                // connects; the 'source' event updates it on a retarget.
-                const bakedPath = document.documentElement.dataset.sourcePath || '';
-                if (bakedPath && bakedPath !== '__SOURCE_PATH__') setHeaderPath(bakedPath);
-
                 await sync(true);
             } catch (e) {
                 console.error('[mdkite] boot error:', e);

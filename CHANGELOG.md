@@ -6,7 +6,7 @@ All notable changes to this project; versions follow SemVer. From `[Unreleased]`
 
 ### Added
 
-- The previewed file's name shows centered in the header, baked into the page for the first paint and updated live over a `source` event when a retarget or a takeover secondary switches the previewed buffer.
+- The preview's header names the file the page shows, as a path from the working directory when the file sits below it, else by its name. The name is written beside the content with every update and read with it, so it follows a `:MdKite start` or `:MdKite refresh` from another buffer and a second Neovim joining in takeover mode. Thanks @gogongxt (#39).
 
 ## [2.1.0] - 2026-10-02
 

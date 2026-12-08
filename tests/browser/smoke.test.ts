@@ -243,6 +243,9 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
     await page!.waitForSelector("#content h1", { timeout: 20_000 });
     expect(await page!.textContent("#content h1")).toBe("Smoke");
     expect(await page!.locator("#content p").count()).toBe(1);
+    // The header names the file whose content the page shows, read in the
+    // same sync as the content, so it is there once the heading is.
+    expect(await page!.textContent("#header-path .header-path-text")).toBe("doc.md");
     // The page keeps the token it was handed under its own name, as
     // kitehost's client keeps kitehost:t, so a refresh finds it there.
     const token = await within(
