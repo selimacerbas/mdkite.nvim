@@ -45,6 +45,18 @@ const IMAGES: [string, string][] = [
   ["100%.png", '<img alt="raw" src="100%.png">'],
 ];
 
+// The Markdown files the document's relative links open in place, under
+// the previewed file's folder, which is the asset route's root: a section
+// far enough down to need a scroll, a name markdown-it percent-encodes, and
+// a folder whose document links and shows an image from that folder.
+const paragraphs = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word} ${i}\n`).join("\n");
+const LINKED: [string, string][] = [
+  ["sibling.md", `# Sibling\n\nsibling body\n\n${paragraphs(40, "before")}\n## Deep Section\n\ndeep text\n\n${paragraphs(20, "after")}`],
+  ["笔记 one.md", "# Notes CJK\n\ncjk body\n"],
+  ["sub/nested.md", "# Nested\n\n![pic](pic.png)\n\n[inner](inner.md)\n"],
+  ["sub/inner.md", "# Inner\n\ninner body\n"],
+];
+
 const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
 const readText = (p: string) => (p && existsSync(p) ? readFileSync(p, "utf8") : "");
 
@@ -214,6 +226,9 @@ beforeAll(async () => {
     "base64",
   );
   for (const [name] of IMAGES) writeFileSync(join(work, name), png);
+  mkdirSync(join(work, "sub"));
+  for (const [name, text] of LINKED) writeFileSync(join(work, name), text);
+  writeFileSync(join(work, "sub", "pic.png"), png);
   writeFileSync(md, `# Smoke\n\nfirst paragraph\n\n${IMAGES.map(([, ref]) => ref).join(" ")}\n`);
   const lua = JSON.stringify;
   const setup =
@@ -435,6 +450,231 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       expect(bareErrors).toEqual([]);
     } finally {
       await within(10_000, "closing the page without mermaid", bare.close()).catch((e) => console.error(e.message));
+    }
+
+    // A relative link to a Markdown file shows that file in this tab, read
+    // through the asset route (the LINKED files) and rendered as the buffer
+    // is; Back, Forward and the header's way back move between it and the
+    // live preview. The overlay left open above is closed first.
+    await page!.keyboard.press("Escape");
+    const linkDoc = [
+      "# Links", "",
+      ...Array.from({ length: 40 }, (_, i) => [`filler ${i}`, ""]).flat(),
+      "[sibling](sibling.md)", "", "[section](sibling.md#deep-section)", "", "[cjk](<笔记 one.md>)", "",
+      "[nested](sub/nested.md)", "", "[outside](../outside.md)", "", "[missing](missing.md)",
+    ];
+    const heading = (p: Page, text: string, what: string, ms = 15_000) =>
+      p.waitForFunction((t) => document.querySelector("#content h1")?.textContent === t, text, { timeout: ms }).catch(async () => {
+        const shown = await p.evaluate(() => document.querySelector("#content h1")?.textContent ?? "").catch((e) => e.message);
+        throw new Error(`${what}: the page never showed the heading ${JSON.stringify(text)} within ${ms} ms; it shows ${JSON.stringify(shown)}`);
+      });
+    const view = () =>
+      within(
+        5_000,
+        "reading the view",
+        page!.evaluate(() => ({
+          href: location.href,
+          length: history.length,
+          state: JSON.stringify(history.state),
+          header: document.querySelector("#header-path .header-path-text")?.textContent ?? "",
+          back: document.getElementById("liveBtn")?.hidden === false,
+          notice: document.getElementById("link-notice")?.hidden === false ? document.getElementById("link-notice")!.textContent : "",
+          y: Math.round(window.scrollY),
+          text: document.getElementById("content")?.innerText ?? "",
+        })),
+      );
+    // The link in the middle of the window, then a wheel turn as a reader
+    // scrolls, which pauses the cursor's scroll sync: the live preview has
+    // a scroll of its own to come back to, and the click scrolls nothing.
+    const scrollLive = async (selector: string) => {
+      await page!.evaluate((s) => document.querySelector(s)!.scrollIntoView({ block: "center" }), selector);
+      await page!.mouse.move(640, 360);
+      await page!.mouse.wheel(0, 30);
+      let y = -1;
+      for (let last = -2; y !== last; await Bun.sleep(100)) {
+        last = y;
+        y = (await view()).y;
+      }
+      if (y < 300) throw new Error(`the live preview did not scroll: ${y}`);
+      return y;
+    };
+    await setLines(linkDoc);
+    await page!
+      .waitForFunction(
+        () => document.querySelector("#content h1")?.textContent === "Links" && document.getElementById("content")!.innerText.includes("missing"),
+        null,
+        { timeout: 15_000 },
+      )
+      .catch(() => {
+        throw new Error("the page of links never rendered within 15000 ms");
+      });
+    const start = await view();
+
+    // In place: the address is the page's own with no token in it, the
+    // history entry holds the path alone, the header names the file and
+    // offers the way back, and the file opens at its top. The browser's
+    // own scroll restore is turned off for the live preview's entry (the
+    // entries pushed from it copy the mode), so the restore measured below
+    // is the page's: Chromium's lands by itself while the content is
+    // unchanged, a browser that restores onto the linked document as
+    // popstate ends would not.
+    await page!.evaluate(() => (history.scrollRestoration = "manual"));
+    const leftAt = await scrollLive('#content a[href="sibling.md"]');
+    await page!.click('#content a[href="sibling.md"]', { timeout: 5_000 });
+    await heading(page!, "Sibling", "a relative link");
+    const sibling = await view();
+    expect(page!.url()).toBe(url);
+    expect(sibling.href).toBe(start.href);
+    for (const s of [sibling.href, sibling.state]) expect(s).not.toContain(token.stored!);
+    expect(sibling.length).toBe(start.length + 1);
+    expect([sibling.header, sibling.back, sibling.y]).toEqual(["sibling.md", true, 0]);
+
+    // Back is the live preview where it was scrolled, under its own name;
+    // Forward retraces the link.
+    await page!.goBack({ timeout: 10_000 });
+    await heading(page!, "Links", "Back");
+    await page!.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, leftAt, { timeout: 5_000 }).catch(async () => {
+      throw new Error(`Back did not restore the live scroll ${leftAt}; it is at ${(await view()).y}`);
+    });
+    const returned = await view();
+    expect([returned.header, returned.back]).toEqual(["doc.md", false]);
+    await page!.goForward({ timeout: 10_000 });
+    await heading(page!, "Sibling", "Forward");
+    await page!.goBack({ timeout: 10_000 });
+    await heading(page!, "Links", "Back after Forward");
+
+    // The fragment is no part of the file's name, and the page scrolls to
+    // the heading it names once the file has rendered.
+    await page!.click('#content a[href="sibling.md#deep-section"]', { timeout: 5_000 });
+    await heading(page!, "Sibling", "a link to a section");
+    await page!
+      .waitForFunction(
+        () => {
+          const top = document.getElementById("deep-section")?.getBoundingClientRect().top ?? -1;
+          return window.scrollY > 0 && top >= 0 && top < 120;
+        },
+        null,
+        { timeout: 5_000 },
+      )
+      .catch(async () => {
+        throw new Error(`the linked section was never scrolled to; the page is at ${(await view()).y}`);
+      });
+    await page!.goBack({ timeout: 10_000 });
+    await heading(page!, "Links", "Back from the section");
+
+    // A name markdown-it percent-encodes is decoded once, as an image's is
+    // (#47), and the keyboard opens a link as a click does.
+    await page!.getByRole("link", { name: "cjk" }).press("Enter", { timeout: 5_000 });
+    await heading(page!, "Notes CJK", "a non-ASCII name");
+    expect((await view()).header).toBe("笔记 one.md");
+    await page!.goBack({ timeout: 10_000 });
+    await heading(page!, "Links", "Back from the non-ASCII name");
+
+    // Inside a linked document, an image and a link resolve from its own
+    // folder.
+    const leftAgainAt = await scrollLive('#content a[href="sub/nested.md"]');
+    await page!.click('#content a[href="sub/nested.md"]', { timeout: 5_000 });
+    await heading(page!, "Nested", "a link into a folder");
+    await page!
+      .waitForFunction(
+        () => {
+          const img = document.querySelector<HTMLImageElement>("#content img");
+          return !!img && img.complete && img.naturalWidth > 0;
+        },
+        null,
+        { timeout: 10_000 },
+      )
+      .catch(() => {
+        throw new Error("the linked document's image never loaded from its own folder within 10000 ms");
+      });
+    await page!.click('#content a[href="inner.md"]', { timeout: 5_000 });
+    await heading(page!, "Inner", "a link inside a linked document");
+    expect((await view()).header).toBe("sub/inner.md");
+
+    // An edit made meanwhile reaches the page as the plugin's push and
+    // leaves the linked document on screen.
+    const pushes: number = await page!.evaluate(() => (window as any).__reloads.length);
+    await setLines([...linkDoc, "", "edited while away"]);
+    await page!.waitForFunction((n) => (window as any).__reloads.length > n, pushes, { timeout: 15_000 }).catch(() => {
+      throw new Error("the edit's reload never reached the page within 15000 ms");
+    });
+    await Bun.sleep(500);
+    const away = await view();
+    expect(away.header).toBe("sub/inner.md");
+    expect(away.text).toContain("inner body");
+    expect(away.text).not.toContain("edited while away");
+
+    // The way back, two documents deep, is the live preview with the edit,
+    // its name and its scroll, at the address it always had.
+    await page!.click("#liveBtn", { timeout: 5_000 });
+    await heading(page!, "Links", "the way back");
+    await page!
+      .waitForFunction(() => document.getElementById("content")?.innerText.includes("edited while away"), null, { timeout: 15_000 })
+      .catch(() => {
+        throw new Error("the live preview did not show the edit within 15000 ms of the way back");
+      });
+    await page!.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, leftAgainAt, { timeout: 5_000 }).catch(async () => {
+      throw new Error(`the way back did not restore the live scroll ${leftAgainAt}; it is at ${(await view()).y}`);
+    });
+    const home = await view();
+    expect([home.header, home.back, home.href]).toEqual(["doc.md", false, start.href]);
+
+    // A link that climbs above the asset root is a notice over the page
+    // that stays, with no request and no history entry; one that names no
+    // file is the same notice after the route's 404, the one 404 the run
+    // expects.
+    const asked: string[] = [];
+    const ask = (r: Request) => asked.push(r.url());
+    page!.on("request", ask);
+    await page!.click('#content a[href="../outside.md"]', { timeout: 5_000 });
+    await page!.waitForSelector("#link-notice:not([hidden])", { timeout: 5_000 });
+    const outside = await view();
+    page!.off("request", ask);
+    expect(outside.notice).toContain("outside the folder");
+    expect([outside.header, outside.length, asked]).toEqual(["doc.md", home.length, []]);
+    const before404 = badResponses.length;
+    await page!.click('#content a[href="missing.md"]', { timeout: 5_000 });
+    await page!
+      .waitForFunction(() => document.getElementById("link-notice")?.textContent?.includes("no such file"), null, { timeout: 5_000 })
+      .catch(async () => {
+        throw new Error(`the missing link showed no notice within 5000 ms: ${JSON.stringify(await view())}`);
+      });
+    const missing = await view();
+    expect([missing.header, missing.length]).toEqual(["doc.md", home.length]);
+    expect(missing.text).toContain("edited while away");
+    const expected404 = badResponses.splice(before404);
+    expect(expected404).toHaveLength(1);
+    expect(expected404[0]).toMatch(/^404 .*\/__live\/asset\?p=missing\.md&t=/);
+
+    // Nothing in an address chooses a file: a page opened with PR #39's
+    // parameters, and a reload of a linked document, show the live preview.
+    // A page of its own, since a reload ends this one's event stream.
+    const fresh = await browser!.newPage();
+    const freshErrors: string[] = [];
+    fresh.on("pageerror", (e) => freshErrors.push(e.message));
+    try {
+      const assets: string[] = [];
+      fresh.on("request", (r) => {
+        if (new URL(r.url()).pathname === "/__live/asset") assets.push(r.url());
+      });
+      const addressed = new URL(url);
+      addressed.searchParams.set("render", "sibling.md");
+      addressed.searchParams.set("mode", "md");
+      addressed.hash = "sibling.md";
+      await fresh.goto(addressed.href, { timeout: 40_000 });
+      // Connected once boot has finished, so whatever boot would do is done.
+      await fresh.waitForSelector("#statusDot.connected", { timeout: 20_000 });
+      await heading(fresh, "Links", "a page opened with a file in its address", 5_000);
+      expect(assets).toEqual([]);
+      await fresh.click('#content a[href="sibling.md"]', { timeout: 5_000 });
+      await heading(fresh, "Sibling", "a relative link on a second page");
+      await fresh.reload({ timeout: 40_000 });
+      await fresh.waitForSelector("#statusDot.connected", { timeout: 20_000 });
+      await heading(fresh, "Links", "a reload of a linked document", 5_000);
+      expect(await fresh.evaluate(() => [history.state, document.getElementById("liveBtn")?.hidden])).toEqual([null, true]);
+      expect(freshErrors).toEqual([]);
+    } finally {
+      await within(10_000, "closing the second page", fresh.close()).catch((e) => console.error(e.message));
     }
 
     // A CDN library that failed to load, or answered 400 and up (a 503 on a

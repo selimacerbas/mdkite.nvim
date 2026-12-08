@@ -235,6 +235,37 @@
             padding: .35rem .65rem;
         }
 
+        /* .btn sets display, which outranks the hidden attribute's own */
+        .btn[hidden] {
+            display: none
+        }
+
+        /* The way back to the live preview, shown beside the linked
+           document's name while one is shown */
+        #liveBtn {
+            gap: .35rem;
+            flex-shrink: 0;
+        }
+
+        /* Why a link did not open: under the header, over the document
+           that stays on screen */
+        #link-notice {
+            position: fixed;
+            top: 3.4rem;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            max-width: min(90vw, 640px);
+            padding: .5rem .9rem;
+            font-size: .85rem;
+            color: var(--err-fg);
+            background: var(--panel);
+            border: 1px solid var(--err-border);
+            border-radius: 8px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, .25);
+            overflow-wrap: anywhere;
+        }
+
         /* ── Loading skeleton ─────────────────────────────────────────── */
         .skeleton {
             padding: 2rem;
@@ -866,6 +897,12 @@
         </span>
         <h1>mdkite</h1>
         <div class="spacer"></div>
+        <button id="liveBtn" class="btn btn-text" title="Back to the live preview" hidden>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Live preview</span>
+        </button>
         <div id="header-path" title="">
             <span class="header-path-icon">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -886,6 +923,8 @@
             </svg>
         </button>
     </header>
+
+    <div id="link-notice" role="status" aria-live="polite" hidden></div>
 
     <!-- Loading skeleton (replaced by content) -->
     <div id="loadingSkeleton" class="skeleton">
@@ -971,6 +1010,8 @@
         const loadingSkeleton = $('loadingSkeleton');
         const headerPath = $('header-path');
         const headerPathText = headerPath && headerPath.querySelector('.header-path-text');
+        const liveBtn = $('liveBtn');
+        const linkNotice = $('link-notice');
 
         // Set the centered header filename, as text: a file name is never
         // markup. sync() calls it with the name read beside the content.
@@ -1012,6 +1053,21 @@
         let mermaidIdCounter = 0;
         let sseConnected = false;
         const loadedPacks = new Set();
+
+        // The linked document on screen, { path }, or null while the
+        // live preview is (the section Linked documents says how one opens).
+        let shown = null;
+        // Bumped as each navigation starts, so a slower one that started
+        // earlier drops its result.
+        let viewSeq = 0;
+        // Where the live preview was scrolled when a linked document
+        // replaced it, put back by the first live render after the return.
+        let liveScrollY = 0;
+        let restoreLiveScroll = null;
+        // The live text and name last rendered, and whether the next sync
+        // renders even an unchanged text: the page shows another document.
+        let lastSourceName = '';
+        let forceRender = false;
 
         // Live-reload auth token. Either substituted into the document by
         // mdkite at file-write time, or given as ?t=<token>
@@ -1201,11 +1257,10 @@
         if (window.markdownitEmoji) md.use(window.markdownitEmoji);
         if (window.markdownitFootnote) md.use(window.markdownitFootnote);
         if (window.markdownitTaskLists) md.use(window.markdownitTaskLists, { enabled: false });
+        // Heading ids; a link's #fragment is read through it too.
+        const slugify = (s) => s.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, '');
         if (window.markdownItAnchor) {
-            md.use(window.markdownItAnchor, {
-                permalink: false,
-                slugify: (s) => s.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, ''),
-            });
+            md.use(window.markdownItAnchor, { permalink: false, slugify });
         }
 
         // LaTeX math via KaTeX + texmath
@@ -1388,12 +1443,32 @@
         // gated asset route, which resolves against the source file's dir.
         // Runs on the detached render tree BEFORE morphdom applies it, so
         // raw-HTML <img> tags never fire an unrewritten (404) request.
-        function rewriteRelativeImages(rootEl) {
+        // base is a linked document's folder from the asset root ('' for
+        // the live preview); a path that climbs above the root is sent as
+        // written under it, and the route refuses it as it does for the
+        // live preview.
+        function rewriteRelativeImages(rootEl, base = '') {
             rootEl.querySelectorAll('img[src]').forEach(img => {
                 const src = img.getAttribute('src');
                 if (!src || /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|\/|#)/.test(src)) return;
-                img.setAttribute('src', withToken('/__live/asset?p=' + encodeURIComponent(assetPath(src))));
+                const path = assetPath(src);
+                const p = base ? (joinPath(base, path) ?? base + '/' + path) : path;
+                img.setAttribute('src', withToken('/__live/asset?p=' + encodeURIComponent(p)));
             });
+        }
+
+        // name, a decoded relative path, read from the folder base, as a
+        // path from the asset root with its . and .. segments resolved as a
+        // browser resolves a URL's; null when it climbs above the root.
+        function joinPath(base, name) {
+            const out = base ? base.split('/') : [];
+            for (const seg of name.split('/')) {
+                if (seg === '' || seg === '.') continue;
+                if (seg !== '..') out.push(seg);
+                else if (!out.length) return null;
+                else out.pop();
+            }
+            return out.join('/');
         }
 
         function attachCopyButtons() {
@@ -1466,16 +1541,23 @@
 
         async function sync(initial = false) {
             const seq = ++syncSeq;
-            const [text, sourceName] = await Promise.all([fetchContent(), fetchSourceName()]);
-            if (seq !== syncSeq) return;
+            let [text, sourceName] = await Promise.all([fetchContent(), fetchSourceName()]);
+            // A linked document stays on screen until the way back is taken.
+            if (seq !== syncSeq || shown) return;
             if (text == null) {
                 if (initial) setStatus('Waiting for content...');
-                return;
+                // Back from a linked document while the content cannot be
+                // read (the server stopped): the live text last rendered.
+                if (!forceRender || lastContent == null) return;
+                text = lastContent;
+                sourceName = lastSourceName;
             }
             // Before the unchanged-text return: two files with the same text
             // still name two files.
             setHeaderPath(sourceName);
-            if (!initial && text === lastContent) return;
+            lastSourceName = sourceName;
+            if (!initial && !forceRender && text === lastContent) return;
+            forceRender = false;
             lastContent = text;
 
             try {
@@ -1529,6 +1611,13 @@
                 // The overlay holds a copy of one diagram's SVG, so a sync
                 // would leave it stale while zoomed in. Redraw it in place.
                 refreshOverlayFromBlock();
+
+                // Back from a linked document: where the live preview was,
+                // once its diagrams have their height.
+                if (restoreLiveScroll !== null && !shown) {
+                    window.scrollTo(0, restoreLiveScroll);
+                    restoreLiveScroll = null;
+                }
 
                 setStatus('Updated ' + nowTime());
             } catch (e) {
@@ -1593,11 +1682,15 @@
         // ── SSE (Server-Sent Events from kitehost.nvim) ───────────────
         function connectSSE() {
             const evtSource = new EventSource(withToken('/__live/events'));
+            // While a linked document is shown, an edit waits for the
+            // return, which reads the content afresh, and the cursor's line
+            // names a line of another file.
             evtSource.addEventListener('reload', async () => {
+                if (shown) return;
                 await sync(false);
             });
             evtSource.addEventListener('scroll', (event) => {
-                if (scrollSyncPaused) return;
+                if (scrollSyncPaused || shown) return;
                 try {
                     const data = JSON.parse(event.data);
                     if (data.line == null) return;
@@ -1810,6 +1903,199 @@
             if (svg) openOverlay(svg, block);
         });
 
+        // ── Linked documents ──────────────────────────────────────────
+        // A click on a relative link to a Markdown file shows that file in
+        // this tab, read through the token-gated asset route and rendered
+        // as the live buffer is. The page alone chooses the file: from the
+        // link clicked in the document it shows, or from the history entry
+        // its own pushState wrote. The address stays as it is and is never
+        // read, so a page elsewhere cannot have a file rendered here, and
+        // no token enters an address. Other links keep the browser's way.
+
+        // Neovim's markdown filetype extensions: the files the plugin
+        // previews whole when they are open.
+        const MARKDOWN_PATH = /\.(?:md|markdown|mdown|mdwn|mkd|mkdn)$/;
+
+        const dirOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+
+        // A relative link to a Markdown file as { name, path, fragment }:
+        // name decoded once (#47's rule, which images follow), path that
+        // name from the asset root read from the folder base (null when
+        // it climbs above the root). The query and the fragment are split
+        // off first, as the name of no file. Null for any other link.
+        function markdownTarget(href, base) {
+            if (!href || /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|\/|#|\?)/.test(href)) return null;
+            const hash = href.indexOf('#');
+            const fragment = hash < 0 ? '' : href.slice(hash + 1);
+            const rest = hash < 0 ? href : href.slice(0, hash);
+            const query = rest.indexOf('?');
+            const name = assetPath(query < 0 ? rest : rest.slice(0, query));
+            if (!MARKDOWN_PATH.test(name)) return null;
+            return { name, path: joinPath(base, name), fragment };
+        }
+
+        // A history entry this page wrote for a linked document, held to the
+        // shape it was written in; null for any other state.
+        function linkedEntry(state) {
+            if (!state || state.mdkite !== 'linked') return null;
+            const { path, fragment, depth } = state;
+            if (typeof path !== 'string' || typeof fragment !== 'string') return null;
+            if (!Number.isInteger(depth) || depth < 1) return null;
+            if (!MARKDOWN_PATH.test(path) || joinPath('', path) !== path) return null;
+            return { path, fragment, depth };
+        }
+
+        let noticeTimer = null;
+        function showNotice(text) {
+            clearTimeout(noticeTimer);
+            linkNotice.textContent = text;
+            linkNotice.hidden = false;
+            noticeTimer = setTimeout(hideNotice, 6000);
+        }
+        function hideNotice() {
+            clearTimeout(noticeTimer);
+            linkNotice.hidden = true;
+        }
+
+        // The heading a fragment names, by its id as written or as the
+        // page makes heading ids, looked up in the document alone (the
+        // page's own ids, status among them, come first in it); the top
+        // when it names none.
+        function scrollToFragment(fragment) {
+            const id = assetPath(fragment);
+            const el = [id, slugify(id)].filter(Boolean).map((s) => contentEl.querySelector('#' + CSS.escape(s))).find(Boolean);
+            if (el) el.scrollIntoView();
+            else window.scrollTo(0, 0);
+        }
+
+        // Fetch first: a file that cannot be read leaves the page, and the
+        // history, as they were. push is false for a history traversal,
+        // whose entry exists already.
+        async function openLinked(target, depth, push) {
+            const seq = ++viewSeq;
+            const leftY = window.scrollY;
+            let text = null;
+            let why = '';
+            try {
+                const resp = await fetch(withToken('/__live/asset?p=' + encodeURIComponent(target.path)), { cache: 'no-store' });
+                if (resp.ok) text = (await resp.text()).replace(/\r\n?/g, '\n');
+                else if (resp.status === 404) why = 'there is no such file';
+                else if (resp.status === 401) why = 'the preview session has ended; reload the page';
+                else why = 'the server answered ' + resp.status;
+            } catch (_) {
+                why = 'the preview server did not answer';
+            }
+            if (seq !== viewSeq) return;
+            if (text == null) {
+                showNotice('Cannot open ' + target.path + ': ' + why + '.');
+                return;
+            }
+            if (!shown) {
+                liveScrollY = leftY;
+                // The ResizeObserver would scroll the return to the cursor.
+                lastScrollData = null;
+            }
+            if (push) history.pushState({ mdkite: 'linked', path: target.path, fragment: target.fragment, depth }, '');
+            shown = { path: target.path };
+            hideNotice();
+            closeOverlay();
+            setHeaderPath(target.path);
+            liveBtn.hidden = false;
+            const wrapper = document.createElement('div');
+            try {
+                capturedFrontMatter = null;
+                wrapper.innerHTML = md.render(text);
+                updateFrontMatterPanel();
+            } catch (e) {
+                console.error('[mdkite] render error:', e);
+                wrapper.innerHTML = '<pre style="white-space:pre-wrap;padding:1rem">' +
+                    text.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre>';
+            }
+            rewriteRelativeImages(wrapper, dirOf(target.path));
+            // Ids of its own, so a diagram of this document never stands in
+            // for one of the live preview's (lastGoodSvg is kept by id), and
+            // none left from an earlier linked document stands in for one.
+            for (const key of Object.keys(lastGoodSvg)) if (key.startsWith('linked-')) delete lastGoodSvg[key];
+            wrapper.querySelectorAll('.mermaid-block[id]').forEach((block) => {
+                block.id = 'linked-' + block.id;
+                const expand = block.querySelector('[data-expand]');
+                if (expand) expand.dataset.expand = block.id;
+            });
+            contentEl.replaceChildren(...wrapper.childNodes);
+            showContent();
+            applyBottomPadding();
+            scrollToFragment(target.fragment);
+            for (const block of contentEl.querySelectorAll('.mermaid-block[data-mermaid-source]:not(.mermaid-rendered)')) {
+                await renderMermaidBlock(block);
+                if (seq !== viewSeq) return;
+            }
+            attachCopyButtons();
+            // Again, now that the diagrams above it have their height.
+            scrollToFragment(target.fragment);
+        }
+
+        // The live preview again, its content read afresh and its scroll
+        // put back.
+        function showLive() {
+            ++viewSeq;
+            shown = null;
+            liveBtn.hidden = true;
+            hideNotice();
+            closeOverlay();
+            restoreLiveScroll = liveScrollY;
+            forceRender = true;
+            return sync(false);
+        }
+
+        // A link inside the document shown, clicked or activated from the
+        // keyboard (which the browser hands on as a click); a click with a
+        // modifier, one another script made, or one on a link that names a
+        // target or a download keeps the browser's own handling.
+        contentEl.addEventListener('click', (e) => {
+            if (e.defaultPrevented || !e.isTrusted || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+            if (!a || !contentEl.contains(a) || a.hasAttribute('download')) return;
+            const target = a.getAttribute('target');
+            if (target && target !== '_self') return;
+            const href = a.getAttribute('href');
+            if (href.startsWith('#')) {
+                // The live preview keeps the browser's jump; in a linked
+                // document the jump would add an entry that reads as the
+                // live preview's, so the page scrolls itself.
+                if (!shown) return;
+                e.preventDefault();
+                scrollToFragment(href.slice(1));
+                return;
+            }
+            const link = markdownTarget(href, shown ? dirOf(shown.path) : '');
+            if (!link) return;
+            e.preventDefault();
+            if (link.path === null) {
+                showNotice('Cannot open ' + link.name + ': it is outside the folder of the previewed file.');
+                return;
+            }
+            openLinked(link, (linkedEntry(history.state)?.depth ?? 0) + 1, true);
+        });
+
+        // Back and Forward. An entry with no linked document of this page's
+        // is the live preview's: when it already shows, a jump to a heading
+        // in it is the browser's.
+        window.addEventListener('popstate', (e) => {
+            const entry = linkedEntry(e.state);
+            if (entry) openLinked(entry, entry.depth, false);
+            else if (shown) showLive();
+            // A link still loading would push past the entry gone to.
+            else ++viewSeq;
+        });
+
+        // Back to the live preview's own entry, however many linked
+        // documents deep, so Forward still retraces them.
+        liveBtn.addEventListener('click', () => {
+            const entry = linkedEntry(history.state);
+            if (entry) history.go(-entry.depth);
+            else if (shown) showLive();
+        });
+
         // Re-apply scroll when layout shifts (images loading, etc.)
         new ResizeObserver(() => {
             if (lastScrollData && !scrollSyncPaused) {
@@ -1825,6 +2111,10 @@
 
         // ── Boot ──────────────────────────────────────────────────────
         (async function boot() {
+            // A load, a reload or a restored tab shows the live preview: the
+            // entry's state is cleared, never read, and so counts as the
+            // live preview's for the way back.
+            if (history.state !== null) history.replaceState(null, '');
             try {
                 mermaid = await mermaidLoad;
                 applyTheme(currentTheme);
