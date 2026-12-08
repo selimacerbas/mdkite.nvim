@@ -400,6 +400,39 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       });
     expect(await zoomed()).toBe("A B C");
 
+    // A browser that cannot load mermaid still previews, each diagram as its
+    // source: a failed static import stopped the page's whole module. A page
+    // of its own, so the aborted request stays out of the lists below.
+    const bare = await browser!.newPage();
+    const bareErrors: string[] = [];
+    bare.on("pageerror", (e) => bareErrors.push(e.message));
+    try {
+      let aborted = 0;
+      await bare.route(/\/npm\/mermaid@[^/]+\/dist\/mermaid\.esm\.min\.mjs$/, (r) => {
+        aborted++;
+        return r.abort();
+      });
+      await bare.goto(url, { timeout: 40_000 });
+      await bare
+        .waitForFunction(
+          (src) => document.querySelector("#content .mermaid-block .code-wrap pre code")?.textContent === src,
+          `${above.slice(1, 3).join("\n")}\n`,
+          { timeout: 15_000 },
+        )
+        .catch(async () => {
+          const shown = await bare.evaluate(() => document.getElementById("content")?.innerText ?? "").catch((e) => e.message);
+          throw new Error(
+            `with mermaid unreachable the diagram never showed as its source within 15000 ms; page errors ${JSON.stringify(bareErrors)}; #content ${JSON.stringify(shown.slice(0, 500))}`,
+          );
+        });
+      // The source shows because this route refused mermaid, no other cause.
+      expect(aborted).toBeGreaterThan(0);
+      expect(await bare.locator("#content .mermaid-expand-btn").count()).toBe(0);
+      expect(bareErrors).toEqual([]);
+    } finally {
+      await within(10_000, "closing the page without mermaid", bare.close()).catch((e) => console.error(e.message));
+    }
+
     // A CDN library that failed to load, or answered 400 and up (a 503 on a
     // renderer dependency passed before), is a gate failure with its URL
     // named, not a flake to retry blind; a clean run has none (measured).
