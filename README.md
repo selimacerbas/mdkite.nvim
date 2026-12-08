@@ -159,7 +159,7 @@ require("mdkite").setup({
 
   mermaid_renderer = "js",              -- "js" (browser mermaid.js) or "rust" (mmdr CLI, ~400x faster)
 
-  mermaid_elk = false,                  -- register "elk" loader ("dagre" by default)
+  mermaid_elk = false,                  -- lay diagrams out with ELK, bundled and fetched only when used ("dagre" by default)
 
   default_theme = "dark",               -- "dark" or "light"; initial preview theme (toggleable in browser)
 
@@ -347,6 +347,7 @@ Browser-side libraries are loaded from CDN (cached by your browser):
 **Mermaid diagram not rendering**
 - The diagram syntax must be valid Mermaid. Check the error chip on the diagram block
 - Invalid diagrams show the last good render + error message
+- Mermaid 12 needs Safari 17.4 or newer. When the browser cannot load it, or the CDN is unreachable, each diagram shows as its source with a notice and the rest of the page still previews
 
 **Port conflict**
 - In takeover mode, stop the other instance first or change the port: `port = 9999`

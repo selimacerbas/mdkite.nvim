@@ -889,10 +889,23 @@
     <script src="https://cdn.jsdelivr.net/npm/markdown-it-texmath@1.0.0/texmath.js"></script>
 
     <script type="module">
-        import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
         import markdownItGithubAlerts from 'https://unpkg.com/markdown-it-github-alerts@1.0.1/dist/index.mjs';
 
+        // Imported dynamically: a static import that fails to load or to
+        // parse (mermaid 12 needs Safari 17.4 or newer) stops this whole
+        // module, so the page would preview nothing. Null when it failed,
+        // and a diagram then shows as its source.
+        const mermaidLoad = import('https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.esm.min.mjs').then(
+            (m) => m.default,
+            (e) => {
+                console.error('[mdkite] mermaid did not load; diagrams show as their source:', e);
+                return null;
+            },
+        );
+        let mermaid = null;
+
         const BOTTOM_PADDING = parseFloat(document.documentElement.dataset.bottomPadding) || 0.5;
+        const MERMAID_ELK = document.documentElement.dataset.mermaidElk === 'true';
 
         // ── DOM refs ──────────────────────────────────────────────────
         const $ = (id) => document.getElementById(id);
@@ -1003,11 +1016,32 @@
                     ? 'https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11/build/styles/github-dark.min.css'
                     : 'https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11/build/styles/github.min.css';
             }
-            mermaid.initialize({
-                startOnLoad: false,
-                theme: theme === 'dark' ? 'dark' : 'default',
-                securityLevel: 'strict',
-            });
+            if (!mermaid) return;
+            // mermaid 12 draws these diagrams in its neo look, lays them out
+            // with ELK, widens a short label to 120px and wraps a label at
+            // 120px; the keys below keep the look 11 gave them, and a
+            // diagram's own config still outranks them. The layout is set
+            // per type: a global one also reaches a mindmap, which then
+            // leaves its own layout. ELK loads only when a diagram uses it.
+            const layout = MERMAID_ELK ? 'elk' : 'dagre';
+            try {
+                mermaid.initialize({
+                    startOnLoad: false,
+                    theme: theme === 'dark' ? 'dark' : 'default',
+                    securityLevel: 'strict',
+                    look: 'classic',
+                    flowchart: { layout, minNodeWidth: 0, wrappingWidth: 200 },
+                    state: { layout, minNodeWidth: 0, wrappingWidth: 200 },
+                    class: { layout },
+                    er: { layout },
+                    requirement: { layout },
+                });
+            } catch (e) {
+                // Boot runs this before the first sync, so a throw would
+                // blank the whole preview instead of the diagrams alone.
+                console.error('[mdkite] mermaid did not start; diagrams show as their source:', e);
+                mermaid = null;
+            }
         }
 
         themeBtn.addEventListener('click', () => {
@@ -1171,12 +1205,39 @@
         // ── Mermaid rendering ─────────────────────────────────────────
         const lastGoodSvg = {};
 
+        // Marked rendered, so a sync keeps the block while its source is
+        // unchanged, as it keeps a drawn diagram.
+        function showMermaidSource(block, wrap, source) {
+            const pre = document.createElement('pre');
+            pre.className = 'hljs';
+            pre.dataset.lang = 'mermaid';
+            const code = document.createElement('code');
+            code.textContent = source;
+            pre.appendChild(code);
+            wrap.textContent = '';
+            wrap.appendChild(pre);
+            block.querySelector('.mermaid-expand-btn')?.remove();
+            let note = block.querySelector('.mermaid-error');
+            if (!note) {
+                note = document.createElement('div');
+                note.className = 'mermaid-error';
+                block.appendChild(note);
+            }
+            note.textContent = 'Mermaid could not run in this browser, so the diagram shows as its source.';
+            block.classList.add('mermaid-rendered');
+        }
+
         async function renderMermaidBlock(block) {
             const source = decodeURIComponent(block.dataset.mermaidSource || '');
             if (!source.trim()) return;
 
             const wrap = block.querySelector('.mermaid-svg-wrap');
             if (!wrap) return;
+
+            if (!mermaid) {
+                showMermaidSource(block, wrap, source);
+                return;
+            }
 
             const packs = detectPacks(source);
             for (const p of packs) await ensurePack(p);
@@ -1581,10 +1642,7 @@
         // ── Boot ──────────────────────────────────────────────────────
         (async function boot() {
             try {
-                if (document.documentElement.dataset.mermaidElk === 'true') {
-                    const elkLayouts = await import('https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@0.2.1/dist/mermaid-layout-elk.esm.min.mjs');
-                    mermaid.registerLayoutLoaders(elkLayouts.default || elkLayouts);
-                }
+                mermaid = await mermaidLoad;
                 applyTheme(currentTheme);
                 await sync(true);
             } catch (e) {

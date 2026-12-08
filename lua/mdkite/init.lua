@@ -112,8 +112,10 @@ M.config = {
 	-- "rust" = pre-render via mermaid-rs-renderer (mmdr) CLI (~400x faster)
 	mermaid_renderer = "js",
 
-	-- Load ELK layout engine for mermaid diagrams (requires internet; adds ~800 KB).
-	-- Enables %%{init: {"layout": "elk"}}%% in diagrams.
+	-- Lay out flowchart, state, class, ER and requirement diagrams with ELK
+	-- instead of dagre. ELK ships inside mermaid and is fetched (about 1.6 MB)
+	-- only when a diagram uses it; one diagram can ask for it alone with
+	-- %%{init: {"layout": "elk"}}%% whatever this option says.
 	mermaid_elk = false,
 
 	scroll_sync = true, -- sync browser scroll to cursor position

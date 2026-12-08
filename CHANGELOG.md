@@ -4,6 +4,10 @@ All notable changes to this project; versions follow SemVer. From `[Unreleased]`
 
 ## [Unreleased]
 
+### Changed
+
+- Diagrams render with mermaid 12.4.1, pinned to that exact version, where the page loaded whichever 11 release was newest. Flowchart, sequence, class, state, ER and requirement diagrams keep the look 11 gave them (its classic look, the dagre layout and its label widths) rather than 12's new colors and ELK layout; a circle node is a few pixels wider, as 12 now fits its label inside it. `mermaid_elk = true` now lays those diagrams out with ELK, which ships inside mermaid 12 and is fetched only when a diagram uses it, where before it loaded the separate `@mermaid-js/layout-elk` for the diagrams that asked for ELK; one diagram can still ask with `%%{init: {"layout": "elk"}}%%`, now without the option. Diagrams need Safari 17.4 or newer: in a browser that cannot load mermaid, or with the CDN unreachable, each diagram shows as its source with a notice and the rest of the page still previews, where a failed load left the whole preview on its loading placeholder. Thanks @dobsontom (#53).
+
 ### Fixed
 
 - An image whose path markdown-it percent-encodes, such as one with non-ASCII characters (`![](./测试.png)`) or a space (`![](<my pic.png>)`), now previews. Before, the page encoded the already encoded path a second time and the asset route answered 404 (#47). A file whose own name holds a `%xx` sequence is now named with its `%` escaped, `![](50%2525.png)` for `50%25.png`, as CommonMark reads it. Thanks @ColumbusLabs (#49).
