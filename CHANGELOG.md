@@ -6,7 +6,7 @@ All notable changes to this project; versions follow SemVer. From `[Unreleased]`
 
 ### Fixed
 
-- The fullscreen diagram overlay redraws when its source changes, so a live edit or a theme switch no longer leaves the zoomed diagram stale; the zoom, the fit mode and the same region in view are kept.
+- The fullscreen diagram overlay redraws when the diagram it shows is edited, keeping the zoom, the fit mode and the region in view; before, it kept the render it opened with. When a diagram is added, removed or moved, or the edited one fails to render, the overlay keeps its last render. Thanks @tlsharkey (#50).
 
 ## [2.1.0] - 2026-10-02
 
