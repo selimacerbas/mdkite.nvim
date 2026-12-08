@@ -33,14 +33,15 @@ const pending = new Set<Request>();
 // Each file beside the document and the reference that names it: the first
 // two are percent-encoded by markdown-it, 50%25.png names a literal %25 the
 // way CommonMark escapes it, q#r.png an escaped # and a#b+c&d.png the
-// characters a query or a fragment would read, and the raw-HTML 100%.png is
-// no valid percent-encoding, so the page sends it as written.
+// characters a query or a fragment would read (its # escaped too, since a raw
+// # in a reference starts a fragment, not a name), and the raw-HTML 100%.png
+// is no valid percent-encoding, so the page sends it as written.
 const IMAGES: [string, string][] = [
   ["测试.png", "![cjk](./测试.png)"],
   ["my pic.png", "![spaced](<my pic.png>)"],
   ["50%25.png", "![percent](50%2525.png)"],
   ["q#r.png", "![hash](q%23r.png)"],
-  ["a#b+c&d.png", "![query](<a#b+c&d.png>)"],
+  ["a#b+c&d.png", "![query](<a%23b+c&d.png>)"],
   ["100%.png", '<img alt="raw" src="100%.png">'],
 ];
 
@@ -206,9 +207,8 @@ beforeAll(async () => {
     env[`XDG_${k}_HOME`] = join(work, k.toLowerCase());
     mkdirSync(join(work, k.toLowerCase()));
   }
-  // Two images beside the document whose paths markdown-it percent-encodes
-  // in the src it renders (issue #47): a name with non-ASCII characters and
-  // one with a space. A 1x1 PNG, so a loaded image has a natural width.
+  // The IMAGES files beside the document (issue #47), each a 1x1 PNG, so a
+  // loaded image has a natural width.
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
     "base64",
