@@ -944,8 +944,8 @@
         const headerPath = $('header-path');
         const headerPathText = headerPath && headerPath.querySelector('.header-path-text');
 
-        // Set the centered header filename. Used by render mode (linked
-        // file) and by the 'source' SSE event (live preview).
+        // Set the centered header filename. Used by the baked path on first
+        // paint and by the 'source' SSE event.
         function setHeaderPath(p) {
             if (!headerPath || !headerPathText) return;
             if (!p) {
@@ -1289,32 +1289,6 @@
             });
         }
 
-        // Same for relative links ([label](file.md)). The target lives next
-        // to the source markdown, not in the served workspace, so a bare
-        // href 404s: route .md/.markdown/.mdx to a one-shot render, other
-        // source files to a rendered code view (the asset route alone would
-        // download them, as an unknown MIME is served as octet-stream), and
-        // media straight to the asset route. Scheme/absolute/anchor links
-        // are left alone, as in rewriteRelativeImages.
-        function isMarkdownPath(p) {
-            return /\.(?:md|markdown|mdx)(?:\?.*)?$/i.test(p);
-        }
-        function isMediaPath(p) {
-            return /\.(?:png|jpe?g|gif|svg|ico|webp|avif|bmp)(?:\?.*)?$/i.test(p);
-        }
-        function rewriteRelativeLinks(rootEl) {
-            rootEl.querySelectorAll('a[href]').forEach(a => {
-                const href = a.getAttribute('href');
-                if (!href || /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|\/|#)/.test(href)) return;
-                const url = isMediaPath(href)
-                    ? withToken('/__live/asset?p=' + encodeURIComponent(href))
-                    : withToken('/?render=' + encodeURIComponent(href) + '&mode=' + (isMarkdownPath(href) ? 'md' : 'code'));
-                a.setAttribute('href', url);
-                a.setAttribute('target', '_blank');
-                a.setAttribute('rel', 'noopener');
-            });
-        }
-
         function attachCopyButtons() {
             contentEl.querySelectorAll('.code-wrap').forEach(wrap => {
                 if (wrap.querySelector('.copy-btn')) return;
@@ -1383,7 +1357,6 @@
                     wrapper.id = 'content';
                     wrapper.innerHTML = html;
                     rewriteRelativeImages(wrapper);
-                    rewriteRelativeLinks(wrapper);
 
                     window.morphdom(contentEl, wrapper, {
                         childrenOnly: false,
@@ -1410,7 +1383,6 @@
                 } else {
                     contentEl.innerHTML = html;
                     rewriteRelativeImages(contentEl);
-                    rewriteRelativeLinks(contentEl);
                 }
                 applyBottomPadding();
 
@@ -1657,87 +1629,6 @@
         }
         window.addEventListener('resize', applyBottomPadding);
 
-        // ── Render mode: open a linked file in a new tab ──────────────
-        // With ?render=<path> this page acts as a one-shot renderer for
-        // that file: fetch it through the asset route (resolved against
-        // the source file's dir) and render it, with no SSE and no buffer
-        // binding. mode "md" renders as Markdown, "code" as one
-        // syntax-highlighted code block.
-        async function renderLinkedDoc(path, mode) {
-            document.title = path.split('/').pop() || 'mdkite';
-            if (statusDot) statusDot.style.display = 'none';
-            if (statusEl) statusEl.style.display = 'none';
-            setHeaderPath(path);
-            showContent();
-            contentEl.innerHTML = '<p style="color:var(--fg-muted)">Loading ' +
-                md.utils.escapeHtml(path) + '...</p>';
-            let resp;
-            try {
-                resp = await fetch(withToken('/__live/asset?p=' + encodeURIComponent(path)), { cache: 'no-store' });
-            } catch (e) {
-                contentEl.innerHTML = '<p style="color:var(--err-fg)">Could not load ' +
-                    md.utils.escapeHtml(path) + ': ' + md.utils.escapeHtml(String(e.message || e)) + '</p>';
-                return;
-            }
-            if (!resp.ok) {
-                contentEl.innerHTML = '<p style="color:var(--err-fg)">' + resp.status + ' ' +
-                    md.utils.escapeHtml(resp.statusText || 'error') + ': ' +
-                    md.utils.escapeHtml(path) + '</p>';
-                return;
-            }
-            const text = (await resp.text()).replace(/\r\n?/g, '\n');
-            try {
-                if (mode === 'code') {
-                    contentEl.innerHTML = renderCodeFile(path, text);
-                } else {
-                    capturedFrontMatter = null;
-                    const html = md.render(text);
-                    contentEl.innerHTML = html;
-                    rewriteRelativeImages(contentEl);
-                    rewriteRelativeLinks(contentEl);
-                    updateFrontMatterPanel();
-
-                    const blocks = contentEl.querySelectorAll('.mermaid-block[data-mermaid-source]:not(.mermaid-rendered)');
-                    for (const block of blocks) {
-                        await renderMermaidBlock(block);
-                    }
-                }
-                applyBottomPadding();
-                attachCopyButtons();
-            } catch (e) {
-                console.error('[mdkite] render error:', e);
-                contentEl.innerHTML = '<pre style="white-space:pre-wrap;padding:1rem">' +
-                    text.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre>';
-            }
-        }
-
-        // Render a non-markdown source file as one highlighted code block,
-        // reusing the .code-wrap markup the fence renderer emits so copy
-        // buttons and the language badge work unchanged. The language comes
-        // from the extension, falling back to hljs auto-detect, then plain
-        // escaped text.
-        function renderCodeFile(path, text) {
-            const ext = (path.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
-            const lang = ext.toLowerCase();
-            let highlighted;
-            if (window.hljs) {
-                try {
-                    if (lang && window.hljs.getLanguage(lang)) {
-                        highlighted = window.hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
-                    } else {
-                        highlighted = window.hljs.highlightAuto(text).value;
-                    }
-                } catch (_) {
-                    highlighted = md.utils.escapeHtml(text);
-                }
-            } else {
-                highlighted = md.utils.escapeHtml(text);
-            }
-            const label = md.utils.escapeHtml(lang || 'text');
-            return '<div class="code-wrap"><span class="code-lang">' + label + '</span>' +
-                '<pre class="hljs" data-lang="' + label + '"><code>' + highlighted + '</code></pre></div>';
-        }
-
         // ── Boot ──────────────────────────────────────────────────────
         (async function boot() {
             try {
@@ -1747,19 +1638,8 @@
                 }
                 applyTheme(currentTheme);
 
-                // Render mode (?render=<path>&mode=md|code): one-shot
-                // render of a linked file in this tab. The return skips
-                // connectSSE() below: no live preview in this tab.
-                const params = new URLSearchParams(location.search);
-                const renderPath = params.get('render');
-                if (renderPath) {
-                    await renderLinkedDoc(renderPath, params.get('mode'));
-                    return;
-                }
-
-                // Live preview: show the baked source path on first paint,
-                // before SSE connects; the 'source' event updates it on
-                // retarget (buffer switch).
+                // Show the baked source path on first paint, before SSE
+                // connects; the 'source' event updates it on a retarget.
                 const bakedPath = document.documentElement.dataset.sourcePath || '';
                 if (bakedPath && bakedPath !== '__SOURCE_PATH__') setHeaderPath(bakedPath);
 
