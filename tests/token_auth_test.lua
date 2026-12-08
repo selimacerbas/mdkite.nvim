@@ -206,6 +206,26 @@ H.case("Section 2b: the header's name is written beside the content", function()
 	vim.bo.filetype = "markdown"
 	mp.refresh()
 	eq(served("source_name").body, "sub/nested.md", "a file below the working directory is named by its path from it")
+
+	-- A working directory that names no project shows the basename: a root,
+	-- and a deleted directory, which getcwd() reads as "". Each stripped an
+	-- absolute path's leading slash before (measured). The buffer changes
+	-- first because a refresh of unchanged text writes nothing.
+	vim.cmd("cd /")
+	vim.api.nvim_buf_set_lines(0, 0, -1, false, { "# nested at the root" })
+	mp.refresh()
+	eq(served("source_name").body, "nested.md", "a root working directory names the file by its basename")
+	if vim.fn.has("win32") == 1 then
+		H.skip("a deleted working directory names the file by its basename (Windows cannot remove the cwd)")
+	else
+		local gone = vim.fs.joinpath(tmpdir, "gone")
+		vim.fn.mkdir(gone, "p")
+		vim.cmd("cd " .. vim.fn.fnameescape(gone))
+		vim.uv.fs_rmdir(gone)
+		vim.api.nvim_buf_set_lines(0, 0, -1, false, { "# nested in a deleted directory" })
+		mp.refresh()
+		eq(served("source_name").body, "nested.md", "a deleted working directory names the file by its basename")
+	end
 end)
 
 H.section("Section 3: the lockfile keeps the token private")

@@ -141,13 +141,13 @@
             color: var(--fg-muted);
         }
 
-        /* Previewed file's name, centered in the sticky header; hidden
-           until a name is set. */
+        /* Previewed file's name, centered between the brand and the
+           controls by a spacer on each side; hidden until a name is set.
+           In the flow, not positioned, so a narrow window shrinks it to an
+           ellipsis instead of painting it over the status text. */
         #header-path {
-            position: absolute;
-            left: 50%;
-            transform: translateX(-50%);
-            max-width: 50%;
+            flex: 0 1 auto;
+            min-width: 0;
             display: none;
             align-items: center;
             gap: .4rem;
@@ -157,7 +157,6 @@
             overflow: hidden;
             white-space: nowrap;
             text-overflow: ellipsis;
-            pointer-events: none;
         }
 
         #header-path .header-path-icon {
@@ -852,6 +851,7 @@
             </svg>
         </span>
         <h1>mdkite</h1>
+        <div class="spacer"></div>
         <div id="header-path" title="">
             <span class="header-path-icon">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1350,9 +1350,11 @@
         }
 
         // A reload can arrive while an earlier sync's fetches are in flight;
-        // the later sync read both files later, so an earlier one that
-        // resolves after it is dropped, its name with its text, and the
-        // header never goes back to a name the content has moved past.
+        // the later sync reads both files later, so once a later sync has
+        // started an earlier one is dropped, its name with its text, and the
+        // header never goes back to a name the content has moved past. If
+        // the later sync's content fetch then fails, the page keeps what it
+        // shows until the next reload.
         let syncSeq = 0;
 
         async function sync(initial = false) {

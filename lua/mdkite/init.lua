@@ -535,6 +535,11 @@ local function source_display_path(bufnr)
 		return vim.fs.normalize(path, { expand_env = false })
 	end
 	local function below(file, dir)
+		-- A deleted cwd reads as "" and a root names no project: either
+		-- would strip an absolute path's leading slash, so the basename.
+		if dir == "" or dir == "/" or dir:match("^%a:/$") then
+			return nil
+		end
 		local prefix = dir:sub(-1) == "/" and dir or (dir .. "/")
 		local f, p = file, prefix
 		if fold then
