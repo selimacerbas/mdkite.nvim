@@ -6,7 +6,7 @@
 // printed diagnosis is the record of a red run (no screenshot is kept), and
 // an interrupted run (SIGINT) still leaves Playwright's own profile behind.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { chromium, type Browser, type Download, type Page, type Request, type Route } from "playwright";
@@ -61,6 +61,17 @@ const LINKED: [string, string][] = [
   ["sub/nested.md", "# Nested\n\n![pic](pic.png)\n\n[inner](inner.md)\n"],
   ["sub/inner.md", "# Inner\n\ninner body\n"],
   ["page.html", "<h1>Page</h1>\n"],
+  ["shape.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Shape</h1></body></html>\n'],
+];
+
+// Markdown names that reach a file of another kind through a symbolic link,
+// each to be refused: the server types a file, and sandboxes an active
+// document, by the file a path reaches, so a page is typed and sandboxed, an
+// XHTML document sandboxed but left untyped, and a picture typed alone.
+const DISGUISED: [string, string][] = [
+  ["page.md", "page.html"],
+  ["shape.md", "shape.xhtml"],
+  ["pic.md", "sub/pic.png"],
 ];
 
 const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
@@ -235,6 +246,7 @@ beforeAll(async () => {
   mkdirSync(join(work, "sub"));
   for (const [name, text] of LINKED) writeFileSync(join(work, name), text);
   writeFileSync(join(work, "sub", "pic.png"), png);
+  for (const [name, to] of DISGUISED) symlinkSync(to, join(work, name));
   writeFileSync(md, `# Smoke\n\nfirst paragraph\n\n${IMAGES.map(([, ref]) => ref).join(" ")}\n`);
   const lua = JSON.stringify;
   const setup =
@@ -468,6 +480,7 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       ...Array.from({ length: 40 }, (_, i) => [`filler ${i}`, ""]).flat(),
       "[sibling](sibling.md)", "", "[section](sibling.md#deep-section)", "", "[cjk](<笔记 one.md>)", "",
       "[nested](sub/nested.md)", "", "[outside](../outside.md)", "", "[missing](missing.md)", "",
+      ...DISGUISED.map(([name]) => [`[${name}](${name})`, ""]).flat(),
       "[page](page.html)", "", "[web](https://example.invalid/far.md)", "", "[abs](/abs/x.md)", "",
       "[proto](//example.invalid/proto.md)", "",
       '<a href="./sibling.md" target="_blank">blank</a> <a href="sibling.md?download" download>dl</a>',
@@ -682,6 +695,23 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
     const expected404 = badResponses.splice(before404);
     expect(expected404).toHaveLength(1);
     expect(expected404[0]).toMatch(/^404 .*\/__live\/asset\?p=missing\.md&t=/);
+
+    // A Markdown name that reaches another kind of file (DISGUISED) is a
+    // notice too: the page renders none of them as Markdown, so the HTML
+    // of the page or the XHTML document never runs in it.
+    for (const [name] of DISGUISED) {
+      const notice = `Cannot open ${name}: it is not a Markdown file.`;
+      await page!.click(`#content a[href="${name}"]`, { timeout: 5_000 });
+      await page!
+        .waitForFunction((n) => document.getElementById("link-notice")?.textContent === n, notice, { timeout: 5_000 })
+        .catch(async () => {
+          throw new Error(`${name} showed no notice that it is not a Markdown file within 5000 ms: ${JSON.stringify(await view())}`);
+        });
+      const disguised = await view();
+      expect([disguised.header, disguised.back, disguised.length]).toEqual(["doc.md", false, home.length]);
+      expect(disguised.text).toContain("edited while away");
+      expect(await page!.textContent("#content h1")).toBe("Links");
+    }
 
     // Every other link keeps the browser's own handling, as on main: a file
     // of another kind, a URL, a path from the server's root or from another

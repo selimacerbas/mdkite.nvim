@@ -1968,6 +1968,17 @@
             else window.scrollTo(0, 0);
         }
 
+        // The server types a file, and sandboxes an active document, by the
+        // file its path reaches, so a Markdown name can reach a page, a
+        // picture or a script through a symbolic link. Only an answer typed
+        // as text, or untyped as a Markdown file is, and not sandboxed is
+        // rendered; any other is refused, a missing type included.
+        const LINKED_TYPES = new Set(['application/octet-stream', 'text/plain', 'text/markdown', 'text/x-markdown']);
+        function servedAsMarkdown(resp) {
+            if (/(?:^|[\s,;])sandbox(?:[\s,;]|$)/i.test(resp.headers.get('content-security-policy') || '')) return false;
+            return LINKED_TYPES.has((resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase());
+        }
+
         // Fetch first: a file that cannot be read leaves the page, and the
         // history, as they were. push is false for a history traversal,
         // whose entry exists already.
@@ -1978,7 +1989,8 @@
             let why = '';
             try {
                 const resp = await fetch(withToken('/__live/asset?p=' + encodeURIComponent(target.path)), { cache: 'no-store' });
-                if (resp.ok) text = (await resp.text()).replace(/\r\n?/g, '\n');
+                if (resp.ok && !servedAsMarkdown(resp)) why = 'it is not a Markdown file';
+                else if (resp.ok) text = (await resp.text()).replace(/\r\n?/g, '\n');
                 else if (resp.status === 404) why = 'there is no such file';
                 else if (resp.status === 401) why = 'the preview session has ended; reload the page';
                 else why = 'the server answered ' + resp.status;
