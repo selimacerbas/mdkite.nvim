@@ -1057,6 +1057,11 @@
         // The linked document on screen, { path }, or null while the
         // live preview is (the section Linked documents says how one opens).
         let shown = null;
+        // The linked document #content holds, { path }, or null when it
+        // holds the live preview: it lags shown on a return until the live
+        // render lands, and a click in the document still on screen
+        // resolves from its folder.
+        let onScreen = null;
         // Bumped as each navigation starts, so a slower one that started
         // earlier drops its result.
         let viewSeq = 0;
@@ -1559,6 +1564,8 @@
             if (!initial && !forceRender && text === lastContent) return;
             forceRender = false;
             lastContent = text;
+            // Rendered below with no await before it, or shown as text.
+            onScreen = null;
 
             try {
                 capturedFrontMatter = null;
@@ -1684,13 +1691,14 @@
             const evtSource = new EventSource(withToken('/__live/events'));
             // While a linked document is shown, an edit waits for the
             // return, which reads the content afresh, and the cursor's line
-            // names a line of another file.
+            // names a line of another file, as it does until the return's
+            // render lands.
             evtSource.addEventListener('reload', async () => {
                 if (shown) return;
                 await sync(false);
             });
             evtSource.addEventListener('scroll', (event) => {
-                if (scrollSyncPaused || shown) return;
+                if (scrollSyncPaused || shown || onScreen) return;
                 try {
                     const data = JSON.parse(event.data);
                     if (data.line == null) return;
@@ -2002,7 +2010,9 @@
                 showNotice('Cannot open ' + target.path + ': ' + why + '.');
                 return;
             }
-            if (!shown) {
+            // The live preview's scroll, when it is the one on screen: on a
+            // return still loading, the linked document's is.
+            if (!onScreen) {
                 liveScrollY = leftY;
                 // The ResizeObserver would scroll the return to the cursor.
                 lastScrollData = null;
@@ -2034,6 +2044,7 @@
                 if (expand) expand.dataset.expand = block.id;
             });
             contentEl.replaceChildren(...wrapper.childNodes);
+            onScreen = shown;
             showContent();
             applyBottomPadding();
             scrollToFragment(target.fragment);
@@ -2059,10 +2070,11 @@
             return sync(false);
         }
 
-        // A link inside the document shown, clicked or activated from the
-        // keyboard (which the browser hands on as a click); a click with a
-        // modifier, one another script made, or one on a link that names a
-        // target or a download keeps the browser's own handling.
+        // A link inside the document on screen, clicked or activated from
+        // the keyboard (which the browser hands on as a click), read from
+        // that document's folder; a click with a modifier, one another
+        // script made, or one on a link that names a target or a download
+        // keeps the browser's own handling.
         contentEl.addEventListener('click', (e) => {
             if (e.defaultPrevented || !e.isTrusted || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
             const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
@@ -2074,12 +2086,12 @@
                 // The live preview keeps the browser's jump; in a linked
                 // document the jump would add an entry that reads as the
                 // live preview's, so the page scrolls itself.
-                if (!shown) return;
+                if (!onScreen) return;
                 e.preventDefault();
                 scrollToFragment(href.slice(1));
                 return;
             }
-            const link = markdownTarget(href, shown ? dirOf(shown.path) : '');
+            const link = markdownTarget(href, onScreen ? dirOf(onScreen.path) : '');
             if (!link) return;
             e.preventDefault();
             if (link.path === null) {

@@ -713,6 +713,44 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       expect(await page!.textContent("#content h1")).toBe("Links");
     }
 
+    // Back while the live content is still on its way leaves the linked
+    // document on screen, and a link in it still resolves from its folder
+    // and keeps the live scroll to come back to: content.md is held until
+    // that link has opened.
+    const liveY = await scrollLive('#content a[href="sub/nested.md"]');
+    await page!.click('#content a[href="sub/nested.md"]', { timeout: 5_000 });
+    await heading(page!, "Nested", "a link into a folder again");
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const holding: Promise<void>[] = [];
+    const isContent = (u: URL) => u.pathname === "/content.md";
+    const hold = (r: Route) => {
+      const passed = held.then(() => r.continue());
+      holding.push(passed);
+      return passed;
+    };
+    await page!.route(isContent, hold);
+    try {
+      await page!.goBack({ timeout: 10_000 });
+      for (let waited = 0; holding.length === 0 && waited < 5_000; waited += 50) await Bun.sleep(50);
+      if (holding.length === 0) throw new Error("Back never asked for content.md within 5000 ms");
+      expect(await page!.textContent("#content h1")).toBe("Nested");
+      await page!.click('#content a[href="inner.md"]', { timeout: 5_000 });
+      await heading(page!, "Inner", "a link in the linked document while the return loads");
+      expect((await view()).header).toBe("sub/inner.md");
+    } finally {
+      // Each held request passes before the route goes: one the route
+      // still holds when it is removed is handled twice.
+      release();
+      await within(10_000, "passing the held requests", Promise.all(holding));
+      await page!.unroute(isContent, hold);
+    }
+    await page!.goBack({ timeout: 10_000 });
+    await heading(page!, "Links", "Back after a return that was loading");
+    await page!.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, liveY, { timeout: 5_000 }).catch(async () => {
+      throw new Error(`Back did not restore the live scroll ${liveY}; it is at ${(await view()).y}`);
+    });
+
     // Every other link keeps the browser's own handling, as on main: a file
     // of another kind, a URL, a path from the server's root or from another
     // host, and a Markdown link clicked with a modifier, or that names a
