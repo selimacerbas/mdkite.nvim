@@ -4,6 +4,10 @@ All notable changes to this project; versions follow SemVer. From `[Unreleased]`
 
 ## [Unreleased]
 
+### Added
+
+- The preview's header names the file the page shows, as a path from the working directory when the file sits below it, else by its name. The name is written beside the content with every update and read with it, so it follows a `:MdKite start` or `:MdKite refresh` from another buffer and a second Neovim joining in takeover mode. Thanks @gogongxt (#39).
+
 ### Changed
 
 - Diagrams render with mermaid 12.4.1, pinned to that exact version, where the page loaded whichever 11 release was newest. Flowchart, sequence, class, state, ER and requirement diagrams keep the look 11 gave them (its classic look, the dagre layout and its label widths) rather than 12's new colors and ELK layout. A few drawings still move by some pixels: a circle node is wider, as 12 now fits its label inside it, and the flag shape (`>text]`), a mindmap, a pie chart and an XY chart shift slightly. `mermaid_elk = true` now lays flowchart, state, class, ER and requirement diagrams out with ELK, which ships inside mermaid 12 and is fetched only when a diagram uses it, where before it loaded the separate `@mermaid-js/layout-elk` for the diagrams that asked for ELK; 12's ELK places nodes differently from that package, so a diagram laid out with ELK can change shape. One diagram can still ask for ELK with `%%{init: {"layout": "elk"}}%%`, now without the option. Diagrams need Safari 17.4 or newer. When mermaid's own file cannot be fetched or does not load, each diagram shows as its source with a notice and the rest of the page still previews, where a failed load of mermaid left the whole preview on its loading placeholder. Thanks @dobsontom (#53).
