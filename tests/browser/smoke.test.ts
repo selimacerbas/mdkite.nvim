@@ -265,6 +265,10 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
     await page!.waitForSelector("#content h1", { timeout: 20_000 });
     expect(await page!.textContent("#content h1")).toBe("Smoke");
     expect(await page!.locator("#content p").count()).toBe(2);
+    // The header names the file whose content the page shows, read in the
+    // same sync as the content, so it is there once the heading is.
+    expect(await page!.textContent("#header-path .header-path-text")).toBe("doc.md");
+    expect(await page!.isVisible("#header-path")).toBe(true);
     // Each image loads through the asset route; a path encoded twice named
     // no file and answered 404 (issue #47).
     await page!

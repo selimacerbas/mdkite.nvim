@@ -518,7 +518,59 @@ local function get_content_safe(bufnr)
 	return nil
 end
 
+-- The header's name for the file a buffer holds: its path from the working
+-- directory when it sits below it, else its basename; "" with no name. The
+-- names as written are tried first, so a linked subdirectory keeps the name
+-- the user knows, then the real directories, so a working directory reached
+-- through a link (/var is /private/var on macOS) or a Windows short name
+-- still matches. Windows compares without case, and the trailing separator
+-- keeps a sibling such as /a/project out of /a/proj.
+local function source_display_path(bufnr)
+	local name = vim.api.nvim_buf_get_name(bufnr)
+	if name == "" then
+		return ""
+	end
+	local fold = vim.fn.has("win32") == 1
+	local function norm(path)
+		return vim.fs.normalize(path, { expand_env = false })
+	end
+	local function below(file, dir)
+		-- A deleted cwd reads as "" and a root names no project: either
+		-- would strip an absolute path's leading slash, so the basename.
+		if dir == "" or dir == "/" or dir:match("^%a:/$") then
+			return nil
+		end
+		local prefix = dir:sub(-1) == "/" and dir or (dir .. "/")
+		local f, p = file, prefix
+		if fold then
+			f, p = f:lower(), p:lower()
+		end
+		if #f > #p and f:sub(1, #p) == p then
+			return file:sub(#p + 1)
+		end
+	end
+	local file = norm(vim.fn.fnamemodify(name, ":p"))
+	local base = vim.fs.basename(file)
+	local cwd = vim.fn.getcwd()
+	local rel = below(file, norm(vim.fn.fnamemodify(cwd, ":p")))
+	if not rel then
+		local real_cwd = vim.uv.fs_realpath(cwd)
+		local real_dir = vim.uv.fs_realpath(vim.fs.dirname(file))
+		if real_cwd and real_dir then
+			real_dir = norm(real_dir)
+			rel = below(real_dir .. (real_dir:sub(-1) == "/" and "" or "/") .. base, norm(real_cwd))
+		end
+	end
+	return rel or base
+end
+
 local function write_content(dir, text, bufnr)
+	-- The page reads this sidecar with every content fetch, so the header
+	-- names whichever buffer wrote the content last: a retarget, a refresh
+	-- from another buffer and each Neovim of a takeover alike. Written
+	-- first, so the reload the content write brings finds the name current,
+	-- and unguarded, so a name that cannot be written stops the content too.
+	util.write_text(vim.fs.joinpath(dir, "source_name"), bufnr and source_display_path(bufnr) or "")
 	local path = vim.fs.joinpath(dir, M.config.content_name)
 	util.write_text(path, text)
 	-- Sidecar recording the source file's directory. The server's asset
@@ -921,7 +973,12 @@ function M.start()
 		local asked_host = M.config.host
 		-- vim.pesc keeps a content_name or index_name with pattern characters exact.
 		-- The write's temporaries (.<name>.<pid>.tmp) at any depth: the dot rule that hides them is the sibling's own.
-		local protected = { "^/" .. vim.pesc(M.config.content_name) .. "$", "^/asset_root$", "/%.[^/]+%.%d+%.tmp$" }
+		local protected = {
+			"^/" .. vim.pesc(M.config.content_name) .. "$",
+			"^/asset_root$",
+			"^/source_name$",
+			"/%.[^/]+%.%d+%.tmp$",
+		}
 		if not is_loopback(asked_host) then
 			-- Any other bind's index is gated too; the ?t= URL unlocks it.
 			table.insert(protected, "^/$")

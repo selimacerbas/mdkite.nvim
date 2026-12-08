@@ -4,6 +4,10 @@ All notable changes to this project; versions follow SemVer. From `[Unreleased]`
 
 ## [Unreleased]
 
+### Added
+
+- The preview's header names the file the page shows, as a path from the working directory when the file sits below it, else by its name. The name is written beside the content with every update and read with it, so it follows a `:MdKite start` or `:MdKite refresh` from another buffer and a second Neovim joining in takeover mode. Thanks @gogongxt (#39).
+
 ### Fixed
 
 - An image whose path markdown-it percent-encodes, such as one with non-ASCII characters (`![](./测试.png)`) or a space (`![](<my pic.png>)`), now previews. Before, the page encoded the already encoded path a second time and the asset route answered 404 (#47). A file whose own name holds a `%xx` sequence is now named with its `%` escaped, `![](50%2525.png)` for `50%25.png`, as CommonMark reads it. Thanks @ColumbusLabs (#49).

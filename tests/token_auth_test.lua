@@ -2,7 +2,10 @@
 -- End-to-end check that the plugin generates a token, threads it into the
 -- served HTML and gates content.md, that the lockfile holding it is
 -- private, and (Section 6) that the preview URL names the address the
--- server bound and carries the token on any bind but 127.0.0.1. The suite
+-- server bound and carries the token on any bind but 127.0.0.1. Section 2b
+-- checks the header's name: the token gates its sidecar, and each content
+-- write, a retarget and a refresh from another buffer included, rewrites
+-- it with the file's name as it is. The suite
 -- drives require("mdkite").start() directly, not the
 -- :MdKite user command.
 --
@@ -129,6 +132,101 @@ vim.wait(200, function()
 end)
 r = http_get(("http://127.0.0.1:%d/"):format(port))
 eq(r.curl_exit, 7, "the port refuses connections after stop")
+
+H.case("Section 2b: the header's name is written beside the content", function()
+	-- The page reads the source_name sidecar with every content fetch, so
+	-- each content write rewrites it: a start, a retarget of the running
+	-- server, and a refresh from a buffer the preview did not start on. The
+	-- name reaches the page as text and never enters the served markup, so
+	-- & and " arrive as they are. One fixed workspace takes every write, as
+	-- takeover's shared one does.
+	local workspace_before = mp.config.workspace_dir
+	H.defer(function()
+		-- setup merges, so it cannot set a key back to nil.
+		mp.config.workspace_dir = workspace_before
+	end)
+	mp.setup({ workspace_dir = vim.fs.joinpath(tmpdir, "ws") })
+	mp.start()
+	H.defer(mp.stop)
+	H.defer(function()
+		vim.cmd("edit " .. vim.fn.fnameescape(mdfile))
+	end)
+	local sport = mp._server_instance and mp._server_instance.port or 0
+	local function served(path)
+		return http_get(("http://127.0.0.1:%d/%s?t=%s"):format(sport, path, mp._token or ""))
+	end
+	eq(http_get(("http://127.0.0.1:%d/source_name"):format(sport)).status, 401, "/source_name without the token is 401")
+	local started = served("source_name")
+	ok(
+		started.status == 200 and started.body == "test.md",
+		("the sidecar names the file the start wrote: %d %q"):format(started.status, started.body)
+	)
+
+	-- Windows refuses " in a file name, so there the name carries & alone.
+	local weird_name = vim.fn.has("win32") == 1 and "we&ird.md" or 'we&"ird.md'
+	local weird = vim.fs.joinpath(tmpdir, weird_name)
+	H.write_file(weird, "# weird\n")
+	vim.cmd("edit " .. vim.fn.fnameescape(weird))
+	vim.bo.filetype = "markdown"
+	mp.start()
+	eq(mp._server_instance and mp._server_instance.port, sport, "the second start retargets the running server")
+	local retargeted, content = served("source_name"), served("content.md")
+	ok(
+		retargeted.body == weird_name and content.body:find("# weird", 1, true) ~= nil,
+		("a retarget writes the new file's name, as it is, beside its content: %q"):format(retargeted.body)
+	)
+	local index = http_get(("http://127.0.0.1:%d/"):format(sport))
+	ok(
+		index.status == 200 and not index.body:find("we&", 1, true) and not index.body:find("test.md", 1, true),
+		("the served index carries no file name, escaped or not: %d"):format(index.status)
+	)
+
+	local third = vim.fs.joinpath(tmpdir, "third.md")
+	H.write_file(third, "# third\n")
+	vim.cmd("edit " .. vim.fn.fnameescape(third))
+	vim.bo.filetype = "markdown"
+	mp.refresh()
+	local refreshed, refreshed_content = served("source_name"), served("content.md")
+	ok(
+		refreshed.body == "third.md" and refreshed_content.body:find("# third", 1, true) ~= nil,
+		("a refresh from another buffer writes that buffer's name beside its content: %q"):format(refreshed.body)
+	)
+
+	-- A file below the working directory is named by its path from it, not
+	-- by its basename alone.
+	local cwd_before = vim.fn.getcwd()
+	H.defer(function()
+		vim.cmd("cd " .. vim.fn.fnameescape(cwd_before))
+	end)
+	local nested = vim.fs.joinpath(tmpdir, "sub", "nested.md")
+	vim.fn.mkdir(vim.fs.dirname(nested), "p")
+	H.write_file(nested, "# nested\n")
+	vim.cmd("cd " .. vim.fn.fnameescape(tmpdir))
+	vim.cmd("edit " .. vim.fn.fnameescape(nested))
+	vim.bo.filetype = "markdown"
+	mp.refresh()
+	eq(served("source_name").body, "sub/nested.md", "a file below the working directory is named by its path from it")
+
+	-- A working directory that names no project shows the basename: a root,
+	-- and a deleted directory, which getcwd() reads as "". Each stripped an
+	-- absolute path's leading slash before (measured). The buffer changes
+	-- first because a refresh of unchanged text writes nothing.
+	vim.cmd("cd /")
+	vim.api.nvim_buf_set_lines(0, 0, -1, false, { "# nested at the root" })
+	mp.refresh()
+	eq(served("source_name").body, "nested.md", "a root working directory names the file by its basename")
+	if vim.fn.has("win32") == 1 then
+		H.skip("a deleted working directory names the file by its basename (Windows cannot remove the cwd)")
+	else
+		local gone = vim.fs.joinpath(tmpdir, "gone")
+		vim.fn.mkdir(gone, "p")
+		vim.cmd("cd " .. vim.fn.fnameescape(gone))
+		vim.uv.fs_rmdir(gone)
+		vim.api.nvim_buf_set_lines(0, 0, -1, false, { "# nested in a deleted directory" })
+		mp.refresh()
+		eq(served("source_name").body, "nested.md", "a deleted working directory names the file by its basename")
+	end
+end)
 
 H.section("Section 3: the lockfile keeps the token private")
 -- The lockfile carries the session token and the README promises 0600, but

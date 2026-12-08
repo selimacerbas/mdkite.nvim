@@ -141,6 +141,36 @@
             color: var(--fg-muted);
         }
 
+        /* Previewed file's name, centered between the brand and the
+           controls by a spacer on each side; hidden until a name is set.
+           In the flow, not positioned, so a narrow window shrinks it to an
+           ellipsis instead of painting it over the status text. */
+        #header-path {
+            flex: 0 1 auto;
+            min-width: 0;
+            display: none;
+            align-items: center;
+            gap: .4rem;
+            font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+            font-size: .95rem;
+            color: var(--fg);
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        #header-path .header-path-icon {
+            display: flex;
+            align-items: center;
+            color: var(--accent);
+            flex-shrink: 0;
+        }
+
+        #header-path .header-path-text {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
         .spacer {
             flex: 1
         }
@@ -822,6 +852,16 @@
         </span>
         <h1>mdkite</h1>
         <div class="spacer"></div>
+        <div id="header-path" title="">
+            <span class="header-path-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M14 3v4a1 1 0 0 0 1 1h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+            </span>
+            <span class="header-path-text"></span>
+        </div>
+        <div class="spacer"></div>
         <div id="statusDot" class="status-dot" title="Disconnected"></div>
         <span id="status" aria-live="polite"></span>
         <button id="themeBtn" class="btn" title="Toggle light/dark">
@@ -901,6 +941,22 @@
         const themeBtn = $('themeBtn');
         const statusDot = $('statusDot');
         const loadingSkeleton = $('loadingSkeleton');
+        const headerPath = $('header-path');
+        const headerPathText = headerPath && headerPath.querySelector('.header-path-text');
+
+        // Set the centered header filename, as text: a file name is never
+        // markup. sync() calls it with the name read beside the content.
+        function setHeaderPath(p) {
+            if (!headerPath || !headerPathText) return;
+            if (!p) {
+                headerPath.style.display = 'none';
+                headerPath.title = '';
+                return;
+            }
+            headerPathText.textContent = p;
+            headerPath.title = p;
+            headerPath.style.display = 'flex';
+        }
 
         // Overlay refs
         const overlay = $('overlay');
@@ -1300,12 +1356,38 @@
             }
         }
 
+        // The name of the file whose content the page shows. Neovim writes
+        // the source_name sidecar beside content.md with every content
+        // write, so reading it with each content fetch keeps the header on
+        // whichever buffer wrote last; "" hides the header.
+        async function fetchSourceName() {
+            try {
+                const resp = await fetch(withToken('source_name?ts=' + Date.now()), { cache: 'no-store' });
+                return resp.ok ? await resp.text() : '';
+            } catch (_) {
+                return '';
+            }
+        }
+
+        // A reload can arrive while an earlier sync's fetches are in flight;
+        // the later sync reads both files later, so once a later sync has
+        // started an earlier one is dropped, its name with its text, and the
+        // header never goes back to a name the content has moved past. If
+        // the later sync's content fetch then fails, the page keeps what it
+        // shows until the next reload.
+        let syncSeq = 0;
+
         async function sync(initial = false) {
-            const text = await fetchContent();
+            const seq = ++syncSeq;
+            const [text, sourceName] = await Promise.all([fetchContent(), fetchSourceName()]);
+            if (seq !== syncSeq) return;
             if (text == null) {
                 if (initial) setStatus('Waiting for content...');
                 return;
             }
+            // Before the unchanged-text return: two files with the same text
+            // still name two files.
+            setHeaderPath(sourceName);
             if (!initial && text === lastContent) return;
             lastContent = text;
 
