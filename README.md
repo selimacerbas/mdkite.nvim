@@ -347,7 +347,7 @@ Browser-side libraries are loaded from CDN (cached by your browser):
 **Mermaid diagram not rendering**
 - The diagram syntax must be valid Mermaid. Check the error chip on the diagram block
 - Invalid diagrams show the last good render + error message
-- Mermaid 12 needs Safari 17.4 or newer. When the browser cannot load it, or the CDN is unreachable, each diagram shows as its source with a notice and the rest of the page still previews
+- Mermaid 12 needs Safari 17.4 or newer. When the browser cannot run mermaid, or mermaid's own file cannot be fetched, each diagram shows as its source with a notice and the rest of the page still previews; the page's other libraries come from the same CDNs and are still needed
 
 **Port conflict**
 - In takeover mode, stop the other instance first or change the port: `port = 9999`

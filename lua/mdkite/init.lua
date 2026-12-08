@@ -113,9 +113,10 @@ M.config = {
 	mermaid_renderer = "js",
 
 	-- Lay out flowchart, state, class, ER and requirement diagrams with ELK
-	-- instead of dagre. ELK ships inside mermaid and is fetched (about 1.6 MB)
-	-- only when a diagram uses it; one diagram can ask for it alone with
-	-- %%{init: {"layout": "elk"}}%% whatever this option says.
+	-- instead of dagre. ELK ships inside mermaid and is fetched (about 0.5 MB
+	-- compressed, 1.6 MB unpacked) only when a diagram uses it; one diagram can
+	-- ask for it alone with %%{init: {"layout": "elk"}}%% whatever this option
+	-- says.
 	mermaid_elk = false,
 
 	scroll_sync = true, -- sync browser scroll to cursor position
