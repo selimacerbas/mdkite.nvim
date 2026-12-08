@@ -327,6 +327,22 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       });
     expect(await zoomed()).toBe("A B C");
     expect(await page!.textContent("#ovZoomReset")).toBe(zoom);
+    // A diagram inserted above moves the zoomed one to another place, so a
+    // lookup by place alone would show X Y: the overlay keeps its render.
+    const inserted = ["```mermaid", "graph TD", "  P-->Q", "```", ""];
+    await setLines([...inserted, ...above, ...filler, "```mermaid", "graph TD", "  A-->B", "  B-->C", "```"]);
+    await page!
+      .waitForFunction(
+        () =>
+          document.querySelectorAll("#content .mermaid-block").length === 3 &&
+          !document.querySelector("#content .mermaid-block:not(.mermaid-rendered)"),
+        null,
+        { timeout: 15_000 },
+      )
+      .catch(() => {
+        throw new Error("the inserted diagram never rendered within 15000 ms");
+      });
+    expect(await zoomed()).toBe("A B C");
     // With the zoomed diagram deleted, the overlay keeps its last render.
     // A sync redraws the overlay right after its last diagram render, with
     // no task between, so once one rendered block is left it had its chance.
