@@ -9,7 +9,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { chromium, type Browser, type Page, type Request } from "playwright";
+import { chromium, type Browser, type Download, type Page, type Request, type Route } from "playwright";
 
 const root = realpathSync(resolve(import.meta.dir, "..", ".."));
 
@@ -47,14 +47,20 @@ const IMAGES: [string, string][] = [
 
 // The Markdown files the document's relative links open in place, under
 // the previewed file's folder, which is the asset route's root: a section
-// far enough down to need a scroll, a name markdown-it percent-encodes, and
-// a folder whose document links and shows an image from that folder.
+// far enough down to need a scroll, with a link to it from the top, a name
+// markdown-it percent-encodes, and a folder whose document links and shows
+// an image from that folder. page.html is a file of another kind, which a
+// link leaves the page for, as on main.
 const paragraphs = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word} ${i}\n`).join("\n");
 const LINKED: [string, string][] = [
-  ["sibling.md", `# Sibling\n\nsibling body\n\n${paragraphs(40, "before")}\n## Deep Section\n\ndeep text\n\n${paragraphs(20, "after")}`],
+  [
+    "sibling.md",
+    `# Sibling\n\nsibling body\n\n[deep again](#deep-section)\n\n${paragraphs(40, "before")}\n## Deep Section\n\ndeep text\n\n${paragraphs(20, "after")}`,
+  ],
   ["笔记 one.md", "# Notes CJK\n\ncjk body\n"],
   ["sub/nested.md", "# Nested\n\n![pic](pic.png)\n\n[inner](inner.md)\n"],
   ["sub/inner.md", "# Inner\n\ninner body\n"],
+  ["page.html", "<h1>Page</h1>\n"],
 ];
 
 const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
@@ -461,7 +467,10 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       "# Links", "",
       ...Array.from({ length: 40 }, (_, i) => [`filler ${i}`, ""]).flat(),
       "[sibling](sibling.md)", "", "[section](sibling.md#deep-section)", "", "[cjk](<笔记 one.md>)", "",
-      "[nested](sub/nested.md)", "", "[outside](../outside.md)", "", "[missing](missing.md)",
+      "[nested](sub/nested.md)", "", "[outside](../outside.md)", "", "[missing](missing.md)", "",
+      "[page](page.html)", "", "[web](https://example.invalid/far.md)", "", "[abs](/abs/x.md)", "",
+      "[proto](//example.invalid/proto.md)", "",
+      '<a href="./sibling.md" target="_blank">blank</a> <a href="sibling.md?download" download>dl</a>',
     ];
     const heading = (p: Page, text: string, what: string, ms = 15_000) =>
       p.waitForFunction((t) => document.querySelector("#content h1")?.textContent === t, text, { timeout: ms }).catch(async () => {
@@ -540,6 +549,30 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
     expect([returned.header, returned.back]).toEqual(["doc.md", false]);
     await page!.goForward({ timeout: 10_000 });
     await heading(page!, "Sibling", "Forward");
+
+    // A link to a section of the linked document scrolls to it in place,
+    // with no history entry: one the browser added would read as the live
+    // preview's, and Back would leave the linked document behind.
+    const forward = await view();
+    await page!.click('#content a[href="#deep-section"]', { timeout: 5_000 });
+    await page!
+      .waitForFunction(
+        () => {
+          const top = document.getElementById("deep-section")?.getBoundingClientRect().top ?? -1;
+          return window.scrollY > 0 && top >= 0 && top < 120;
+        },
+        null,
+        { timeout: 5_000 },
+      )
+      .catch(async () => {
+        throw new Error(`the section of the linked document was never scrolled to: ${JSON.stringify(await view())}`);
+      });
+    await Bun.sleep(300);
+    const inPlace = await view();
+    expect([inPlace.header, inPlace.back, inPlace.href, inPlace.length, inPlace.state]).toEqual([
+      "sibling.md", true, forward.href, forward.length, forward.state,
+    ]);
+    expect(inPlace.text).toContain("deep text");
     await page!.goBack({ timeout: 10_000 });
     await heading(page!, "Links", "Back after Forward");
 
@@ -624,7 +657,11 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
     // file is the same notice after the route's 404, the one 404 the run
     // expects.
     const asked: string[] = [];
-    const ask = (r: Request) => asked.push(r.url());
+    // The asset route alone: a late reload from the edit above reads
+    // content.md and the name beside it.
+    const ask = (r: Request) => {
+      if (new URL(r.url()).pathname === "/__live/asset") asked.push(r.url());
+    };
     page!.on("request", ask);
     await page!.click('#content a[href="../outside.md"]', { timeout: 5_000 });
     await page!.waitForSelector("#link-notice:not([hidden])", { timeout: 5_000 });
@@ -645,6 +682,78 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
     const expected404 = badResponses.splice(before404);
     expect(expected404).toHaveLength(1);
     expect(expected404[0]).toMatch(/^404 .*\/__live\/asset\?p=missing\.md&t=/);
+
+    // Every other link keeps the browser's own handling, as on main: a file
+    // of another kind, a URL, a path from the server's root or from another
+    // host, and a Markdown link clicked with a modifier, or that names a
+    // target or a download. Each leaves for its address, a navigation
+    // answered 204 so that the page stays, or a download, and none goes
+    // through the asset route, carries the token or changes the page or its
+    // history.
+    const origin = new URL(url).origin;
+    const failedFrom = failedRequests.length;
+    const context = page!.context();
+    const left: string[] = [];
+    const leaving = (u: URL) =>
+      u.hostname === "example.invalid" || (u.origin === origin && ["/page.html", "/sibling.md", "/abs/x.md"].includes(u.pathname));
+    const leave = (r: Route) => {
+      left.push(r.request().url());
+      return r.fulfill({ status: 204, body: "" });
+    };
+    // A download's request passes no route, so the download names it.
+    const downloaded = (d: Download) => {
+      left.push(d.url());
+      d.cancel().catch(() => {});
+    };
+    const popups: Page[] = [];
+    const popup = (p: Page) => popups.push(p);
+    const assetAsks: string[] = [];
+    const askAsset = (r: Request) => {
+      if (new URL(r.url()).pathname === "/__live/asset") assetAsks.push(r.url());
+    };
+    await context.route(leaving, leave);
+    context.on("page", popup);
+    page!.on("download", downloaded);
+    page!.on("request", askAsset);
+    try {
+      const probes: [string, { modifiers?: ("ControlOrMeta" | "Shift")[] }, string][] = [
+        ["page", {}, `${origin}/page.html`],
+        ["web", {}, "https://example.invalid/far.md"],
+        ["abs", {}, `${origin}/abs/x.md`],
+        ["proto", {}, "http://example.invalid/proto.md"],
+        ["blank", {}, `${origin}/sibling.md`],
+        ["dl", {}, `${origin}/sibling.md?download`],
+        ["sibling", { modifiers: ["ControlOrMeta"] }, `${origin}/sibling.md`],
+        ["sibling", { modifiers: ["Shift"] }, `${origin}/sibling.md`],
+      ];
+      for (const [name, opts, to] of probes) {
+        const what = `the link ${name}${opts.modifiers ? ` with ${opts.modifiers.join("+")}` : ""}`;
+        const before = await view();
+        const from = left.length;
+        await page!.locator("#content").getByRole("link", { name, exact: true }).click({ timeout: 5_000, ...opts });
+        for (let waited = 0; !left.slice(from).includes(to) && waited < 5_000; waited += 50) await Bun.sleep(50);
+        if (!left.slice(from).includes(to)) {
+          throw new Error(`${what} never left for ${to} within 5000 ms; it asked ${JSON.stringify(left.slice(from))}`);
+        }
+        const after = await view();
+        expect([after.href, after.length, after.header, after.back]).toEqual([before.href, before.length, "doc.md", false]);
+        expect(after.text).toContain("edited while away");
+      }
+      expect(assetAsks).toEqual([]);
+      for (const u of left) expect(u).not.toContain(token.stored!);
+      // A navigation answered 204 ends there, which Chromium reports as an
+      // aborted request: those leave the failures the run reports.
+      await Bun.sleep(300);
+      for (let i = failedRequests.length - 1; i >= failedFrom; i--) {
+        if (left.includes(failedRequests[i].split(" ")[0])) failedRequests.splice(i, 1);
+      }
+    } finally {
+      page!.off("request", askAsset);
+      page!.off("download", downloaded);
+      context.off("page", popup);
+      await context.unroute(leaving, leave);
+      for (const p of popups) await within(10_000, "closing a page a link opened", p.close()).catch((e) => console.error(e.message));
+    }
 
     // Nothing in an address chooses a file: a page opened with PR #39's
     // parameters, and a reload of a linked document, show the live preview.
