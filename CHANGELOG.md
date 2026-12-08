@@ -4,6 +4,10 @@ All notable changes to this project; versions follow SemVer. From `[Unreleased]`
 
 ## [Unreleased]
 
+### Changed
+
+- The preview renders with mermaid 12, as the Mermaid Live Editor does, and `mermaid_elk` loads layout-elk 1.0.2, the release for mermaid 12. Mermaid 12 bundles ELK and lays out flowchart, state, class, entity-relationship and requirement diagrams with it by default, so a diagram that names no layout looks different unless it sets `layout: dagre`.
+
 ## [2.1.0] - 2026-10-02
 
 ### Added
