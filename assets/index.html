@@ -977,9 +977,12 @@
         let ovZoom = 1;
         let ovFitMode = 'width';
         let ovDragging = false, ovStartX = 0, ovStartY = 0, ovStartL = 0, ovStartT = 0;
-        // Which diagram the overlay is showing, so live edits can refresh it.
-        let ovBlockId = null;
-        let ovSourceLine = null;
+        // Which diagram the overlay is showing, so live edits can refresh it:
+        // its position among the page's mermaid blocks, and each block's
+        // source when that position was last known to hold it.
+        let ovBlockIndex = -1;
+        let ovBlockSources = [];
+        let ovBlockLost = false;
 
         const setStatus = (t) => { if (statusEl) statusEl.textContent = t || ''; };
         const nowTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -1444,9 +1447,11 @@
             ovBaseH = parseFloat(svg.getAttribute('height')) || 600;
         }
 
-        function openOverlay(svgHtml, blockId, sourceLine) {
-            ovBlockId = blockId || null;
-            ovSourceLine = Number.isFinite(sourceLine) ? sourceLine : null;
+        function openOverlay(svgHtml, block) {
+            const blocks = [...contentEl.querySelectorAll('.mermaid-block')];
+            ovBlockIndex = blocks.indexOf(block);
+            ovBlockSources = blocks.map((el) => el.dataset.mermaidSource);
+            ovBlockLost = false;
             ovSvgSource = svgHtml;
             overlayPanzoomInner.innerHTML = svgHtml;
             overlay.classList.add('active');
@@ -1462,47 +1467,46 @@
         function closeOverlay() {
             overlay.classList.remove('active');
             overlayPanzoomInner.innerHTML = '';
-            ovBlockId = null;
-            ovSourceLine = null;
+            ovBlockIndex = -1;
+            ovBlockSources = [];
+            ovBlockLost = false;
         }
 
-        // The block id is its token index, which shifts when text above the
-        // diagram is edited, so prefer the nearest source line and keep the
-        // id only as a tie-breaker.
+        // Block ids are token indexes (mmd-N) or count only the fences mmdr
+        // rendered (mmd-rust-N), and source lines move with any edit above,
+        // so each can name a neighbour. The zoomed block is the one at its
+        // position while the count holds and at most one block's source
+        // changed since the last match; past that, a diagram was added,
+        // removed or moved, and it is found again only when the count is back
+        // and its position holds the one copy of its last source. Else null.
         function overlayBlock() {
-            const blocks = contentEl.querySelectorAll('.mermaid-block');
-            if (!blocks.length) return null;
-            if (ovSourceLine !== null) {
-                let best = null, bestDist = Infinity;
-                blocks.forEach((el) => {
-                    const line = Number(el.dataset.sourceLine);
-                    if (!Number.isFinite(line)) return;
-                    const dist = Math.abs(line - ovSourceLine);
-                    if (dist < bestDist || (dist === bestDist && el.id === ovBlockId)) {
-                        best = el;
-                        bestDist = dist;
-                    }
-                });
-                if (best) return best;
-            }
-            return ovBlockId ? document.getElementById(ovBlockId) : null;
+            const blocks = [...contentEl.querySelectorAll('.mermaid-block')];
+            const sources = blocks.map((el) => el.dataset.mermaidSource);
+            const was = ovBlockSources;
+            const held = was[ovBlockIndex];
+            const same = sources.length === was.length && (ovBlockLost
+                ? sources[ovBlockIndex] === held && sources.filter((s) => s === held).length === 1
+                : sources.filter((s, i) => s !== was[i]).length <= 1);
+            ovBlockLost = !same;
+            if (!same) return null;
+            ovBlockSources = sources;
+            return blocks[ovBlockIndex];
         }
 
         // Redraw the zoomed diagram after its source changed. Zoom level and
         // fit mode are kept; the pan position is kept as a fraction of the
         // scrollable range so the same region stays in view as it grows.
         function refreshOverlayFromBlock() {
-            if (!overlay.classList.contains('active') || ovBlockId === null) return;
+            if (!overlay.classList.contains('active') || ovBlockIndex < 0) return;
             const block = overlayBlock();
-            if (!block) return; // diagram removed: keep the last render on screen
-            ovBlockId = block.id || ovBlockId;
-            const line = Number(block.dataset.sourceLine);
-            if (Number.isFinite(line)) ovSourceLine = line;
+            // Unsure which block is the zoomed one, or it holds no render of
+            // its current source (still rendering, or broken, when the wrap
+            // can show the last good SVG of another diagram that had its id):
+            // keep the last render on screen rather than switch or blank it.
+            if (!block || !block.classList.contains('mermaid-rendered') || block.classList.contains('mermaid-errored')) return;
 
             const wrap = block.querySelector('.mermaid-svg-wrap');
             const svg = wrap && wrap.querySelector('svg');
-            // No SVG yet: still rendering, or the source is broken. Keep the
-            // last good render rather than blanking the overlay.
             if (!svg) return;
 
             const html = svg.outerHTML;
@@ -1621,7 +1625,7 @@
             const wrap = block.querySelector('.mermaid-svg-wrap');
             if (!wrap) return;
             const svg = wrap.innerHTML;
-            if (svg) openOverlay(svg, blockId, Number(block.dataset.sourceLine));
+            if (svg) openOverlay(svg, block);
         });
 
         // Re-apply scroll when layout shifts (images loading, etc.)
