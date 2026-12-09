@@ -346,10 +346,11 @@ Browser-side libraries are loaded from CDN (cached by your browser):
 
 **A relative link doesn't open in place**
 - Only links to Markdown files open in place (`.md`, `.markdown`, `.mdown`, `.mdwn`, `.mkd`, `.mkdn`), matched as written, so `NOTES.MD` is not one; a relative link to any other file leaves the preview as it did before, and the preview server does not serve that file.
-- A plain click opens a link in place. A click with Ctrl, Cmd or Shift held, a middle click, or a link that opens in a new tab (`target="_blank"`) or downloads keeps the browser's own handling, as before: the new tab asks the preview server for the file and gets a 404.
+- A plain click opens a link in place. A click with Ctrl, Cmd, Shift or Alt (Option) held, a middle click, or a link that opens in a new tab (`target="_blank"`) or downloads keeps the browser's own handling, as before: the new tab asks the preview server for the file and gets a 404.
 - *outside the folder of the previewed file*: the link leads above the folder of the file you preview (`../notes.md`), which the preview does not serve, as for images.
-- *there is no such file*: no file has that name under the folder; check its spelling and case.
-- *it is not a Markdown file*: the name ends in `.md`, but it is a symbolic link to a file of another kind, such as a page or a picture, which the preview does not render.
+- *there is no such file*: no file has that name under the folder; check its spelling and case. The same notice answers a name that is a folder, a symbolic link that leads out of the folder, and a name the preview server keeps private.
+- *it is not a Markdown file*: the name ends in `.md`, but it is a symbolic link to a page, an SVG or a picture, which the preview does not render (a symbolic link to a text file renders as Markdown).
+- *the preview server did not answer*: the preview stopped or the connection dropped; check that the preview still runs.
 - *the preview session has ended; reload the page*: the preview was stopped or restarted since the page loaded.
 - The page shows the linked file as saved on disk, not an unsaved buffer of it; the header's **Live preview** button, or Back, returns to your buffer.
 
