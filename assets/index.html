@@ -247,8 +247,17 @@
             flex-shrink: 0;
         }
 
-        /* Why a link did not open: under the header, over the document
-           that stays on screen */
+        /* In a narrow window it keeps its arrow alone, named by its
+           title, so the theme button after it stays in the window */
+        @media (max-width: 440px) {
+            #liveBtn span {
+                display: none
+            }
+        }
+
+        /* Why a link did not open: under the header (its top is set from
+           the header's height as it shows), over the document that stays
+           on screen */
         #link-notice {
             position: fixed;
             top: 3.4rem;
@@ -1971,6 +1980,9 @@
         function showNotice(text) {
             clearTimeout(noticeTimer);
             linkNotice.textContent = text;
+            // Under the header, which a narrow window makes taller.
+            const header = document.querySelector('header');
+            if (header) linkNotice.style.top = (header.getBoundingClientRect().bottom + 6) + 'px';
             linkNotice.hidden = false;
             noticeTimer = setTimeout(hideNotice, 6000);
         }

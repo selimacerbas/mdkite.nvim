@@ -47,15 +47,15 @@ const IMAGES: [string, string][] = [
 
 // The Markdown files the document's relative links open in place, under
 // the previewed file's folder, which is the asset route's root: a section
-// far enough down to need a scroll, with a link to it from the top, a name
-// markdown-it percent-encodes, and a folder whose document links and shows
-// an image from that folder. page.html is a file of another kind, which a
-// link leaves the page for, as on main.
+// far enough down to need a scroll, with a link to it from the top and one
+// above the root, a name markdown-it percent-encodes, and a folder whose
+// document links and shows an image from that folder. page.html is a file
+// of another kind, which a link leaves the page for, as on main.
 const paragraphs = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word} ${i}\n`).join("\n");
 const LINKED: [string, string][] = [
   [
     "sibling.md",
-    `# Sibling\n\nsibling body\n\n[deep again](#deep-section)\n\n${paragraphs(40, "before")}\n## Deep Section\n\ndeep text\n\n${paragraphs(20, "after")}`,
+    `# Sibling\n\nsibling body\n\n[deep again](#deep-section) [up](../up.md)\n\n${paragraphs(40, "before")}\n## Deep Section\n\ndeep text\n\n${paragraphs(20, "after")}`,
   ],
   ["笔记 one.md", "# Notes CJK\n\ncjk body\n"],
   ["sub/nested.md", "# Nested\n\n![pic](pic.png)\n\n[inner](inner.md)\n"],
@@ -862,6 +862,29 @@ test("renders the buffer and follows an edit through the plugin's autocmds and S
       await fresh.waitForSelector("#statusDot.connected", { timeout: 20_000 });
       await heading(fresh, "Links", "a reload of a linked document", 5_000);
       expect(await fresh.evaluate(() => [history.state, document.getElementById("liveBtn")?.hidden])).toEqual([null, true]);
+      // In a window narrow enough that the header grows a line, beside a
+      // linked document's way back, a notice sits under the header, not
+      // over its lower edge.
+      await fresh.setViewportSize({ width: 480, height: 600 });
+      await fresh.click('#content a[href="sibling.md"]', { timeout: 5_000 });
+      await heading(fresh, "Sibling", "a relative link in a narrow window");
+      await fresh.click('#content a[href="../up.md"]', { timeout: 5_000 });
+      await fresh.waitForSelector("#link-notice:not([hidden])", { timeout: 5_000 });
+      const placed = await fresh.evaluate(() => ({
+        header: document.querySelector("header")!.getBoundingClientRect().bottom,
+        notice: document.getElementById("link-notice")!.getBoundingClientRect().top,
+      }));
+      expect(placed.notice).toBeGreaterThanOrEqual(placed.header);
+      // Narrower still, the way back keeps its arrow alone, so the header's
+      // last control stays in the window.
+      await fresh.setViewportSize({ width: 340, height: 600 });
+      const fits = await fresh.evaluate(() => ({
+        right: document.getElementById("themeBtn")!.getBoundingClientRect().right,
+        width: document.documentElement.clientWidth,
+        back: document.getElementById("liveBtn")!.getBoundingClientRect().width > 0,
+      }));
+      expect(fits.back).toBe(true);
+      expect(fits.right).toBeLessThanOrEqual(fits.width);
       expect(freshErrors).toEqual([]);
     } finally {
       await within(10_000, "closing the second page", fresh.close()).catch((e) => console.error(e.message));
