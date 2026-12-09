@@ -1993,13 +1993,15 @@
 
         // The heading a fragment names, by its id as written or as the
         // page makes heading ids, looked up in the document alone (the
-        // page's own ids, status among them, come first in it); the top
-        // when it names none.
-        function scrollToFragment(fragment) {
+        // page's own ids, status among them, come first in it). When it
+        // names none, a newly shown document starts at its top, and a jump
+        // inside the shown one stays put as the browser's does, but for an
+        // empty fragment and #top, which the browser takes to the top.
+        function scrollToFragment(fragment, inPage = false) {
             const id = assetPath(fragment);
             const el = [id, slugify(id)].filter(Boolean).map((s) => contentEl.querySelector('#' + CSS.escape(s))).find(Boolean);
             if (el) el.scrollIntoView();
-            else window.scrollTo(0, 0);
+            else if (!inPage || id === '' || id.toLowerCase() === 'top') window.scrollTo(0, 0);
         }
 
         // The server types a file, and sandboxes an active document, by the
@@ -2019,6 +2021,7 @@
         async function openLinked(target, depth, push) {
             const seq = ++viewSeq;
             const leftY = window.scrollY;
+            const leftLive = !onScreen;
             let text = null;
             let why = '';
             try {
@@ -2036,10 +2039,12 @@
                 showNotice('Cannot open ' + target.path + ': ' + why + '.');
                 return;
             }
-            // The live preview's scroll, when it is the one on screen: on a
-            // return still loading, the linked document's is.
+            // The live preview's scroll, read at the click when it was the
+            // one on screen. A return still loading at the click showed the
+            // linked document, and may have drawn the live preview since:
+            // the scroll it returns to stands, recorded when it was left.
             if (!onScreen) {
-                liveScrollY = leftY;
+                if (leftLive) liveScrollY = leftY;
                 // The ResizeObserver would scroll the return to the cursor.
                 lastScrollData = null;
             }
@@ -2114,7 +2119,7 @@
                 // live preview's, so the page scrolls itself.
                 if (!onScreen) return;
                 e.preventDefault();
-                scrollToFragment(href.slice(1));
+                scrollToFragment(href.slice(1), true);
                 return;
             }
             const link = markdownTarget(href, onScreen ? dirOf(onScreen.path) : '');
