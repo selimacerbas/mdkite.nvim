@@ -6,6 +6,7 @@ Live **Markdown preview** for Neovim with first-class **Mermaid diagram** suppor
 
 - Renders your entire `.md` file in the browser: headings, tables, code blocks, everything
 - **Relative images work**: `![](pic.png)` next to your `.md` file renders in the preview
+- **Relative links open in place**: a click on `[guide](docs/guide.md)` shows that file in the same tab, and Back returns to the live preview
 - **Mermaid diagrams** render inline as interactive SVGs (click to expand, zoom, pan, export)
 - **Instant updates** via Server-Sent Events (no polling) with **scroll sync**: browser follows your cursor
 - **LaTeX math**: inline `$...$` and display `$$...$$` rendered via KaTeX
@@ -122,6 +123,7 @@ The preview opens a polished browser app with:
 - **Dark / Light theme** toggle (sun/moon icon in header)
 - **Live connection indicator**: green dot when SSE is connected
 - **Filename in the header**: the file the page shows, centered in the top bar, as a path from your working directory when the file sits below it and by its name otherwise; the name is written with the content, so it changes with it: after a `:MdKite start` or `:MdKite refresh` from another buffer, or a second Neovim joining in takeover mode
+- **Linked Markdown files in place**: a click on a relative link to a Markdown file (`.md`, `.markdown`, `.mdown`, `.mdwn`, `.mkd` or `.mkdn`) shows that file in the same tab, rendered as your buffer is, with its own images and links read from its folder; `guide.md#install` scrolls to the section. The header names the file beside a **Live preview** button that leads back, and Back and Forward move between them; edits you make meanwhile show when you return, at the scroll the preview had. The file is shown as saved on disk. Links to other files, absolute paths and URLs behave as before
 - **Per-diagram error handling**: if one mermaid block is invalid, only that block shows an error; the rest of the page renders fine
 - **LaTeX math rendering**: `$E = mc^2$` inline and `$$\int_0^\infty$$` display math via KaTeX, plus `\begin{equation}` environments
 - **Scroll sync**: browser follows your cursor position with line-level precision
@@ -321,7 +323,7 @@ Browser-side libraries are loaded from CDN (cached by your browser):
 ## Security
 
 - **Local by default.** The preview server binds to `127.0.0.1`. A per-session 128-bit token gates six surfaces: your buffer content (`content.md`), the `asset_root` and `source_name` sidecars, the SSE stream, the event-injection endpoint and the asset route; with any `host` but `127.0.0.1` and `localhost`, the preview page itself requires it too (see *Remote access* above). [SECURITY.md](SECURITY.md) says what the token keeps out on each bind.
-- **Raw HTML is rendered by default** (GitHub-like). HTML embedded in markdown runs inside the preview page. With `allow_raw_html = false` the preview is meant to render embedded HTML as text, and that switch is being hardened, so a file you do not trust is previewed at your own risk today.
+- **Raw HTML is rendered by default** (GitHub-like). HTML embedded in markdown, in your buffer or in a Markdown file a relative link opens, runs inside the preview page. With `allow_raw_html = false` the preview is meant to render embedded HTML as text, and that switch is being hardened, so a file you do not trust is previewed at your own risk today.
 - **Browser libraries load from CDNs** (jsdelivr/unpkg, see *Dependencies*). Rendering requires internet access, and a compromised script served from a CDN would run in the page that holds the token (see [SECURITY.md](SECURITY.md)). Vendoring the assets locally is planned ([#27](https://github.com/selimacerbas/mdkite.nvim/issues/27)).
 - **`custom_css` files are inlined into the preview page** verbatim. Point it only at files you trust.
 - **Relative images are served from the previewed file's directory.** The token-gated asset route can serve *any* file at or below that directory (not just images). A previewed file's raw HTML runs in a page that holds the token, so on any bind it can read every file under the source file's directory through the asset route (`.env`, `secrets.txt`, …); on any `host` but `127.0.0.1` and `localhost` anyone holding the tokenized URL can too. Keep sensitive files out of the directory tree you preview from, and prefer an SSH tunnel to a network bind.
@@ -340,6 +342,17 @@ Browser-side libraries are loaded from CDN (cached by your browser):
 **Images don't show**
 - Relative paths (`pic.png`, `images/pic.png`) are served from the directory of the file being previewed, via a token-gated asset route. Paths that resolve *outside* that directory (e.g. `../shared/pic.png`) are rejected for containment; keep referenced images at or below the markdown file's directory.
 - Absolute filesystem paths (`/home/me/pic.png`) are not supported; http(s) URLs load as usual.
+- In a Markdown file a relative link opened, an image's path is read from that file's folder, as on GitHub.
+
+**A relative link doesn't open in place**
+- Only links to Markdown files open in place (`.md`, `.markdown`, `.mdown`, `.mdwn`, `.mkd`, `.mkdn`), matched as written, so `NOTES.MD` is not one; a relative link to any other file leaves the preview as it did before, and the preview server does not serve that file.
+- A plain click opens a link in place. A click with Ctrl, Cmd, Shift or Alt (Option) held, a middle click, or a link that opens in a new tab (`target="_blank"`) or downloads keeps the browser's own handling, as before: the new tab asks the preview server for the file and gets a 404.
+- *outside the folder of the previewed file*: the link leads above the folder of the file you preview (`../notes.md`), which the preview does not serve, as for images.
+- *there is no such file*: no file has that name under the folder; check its spelling and case. The same notice answers a name that is a folder, a symbolic link that leads out of the folder, and a name the preview server keeps private.
+- *it is not a Markdown file*: the name ends in `.md`, but it is a symbolic link to a page, an SVG or a picture, which the preview does not render (a symbolic link to a text file renders as Markdown).
+- *the preview server did not answer*: the preview stopped or the connection dropped; check that the preview still runs.
+- *the preview session has ended; reload the page*: the preview was stopped or restarted since the page loaded.
+- The page shows the linked file as saved on disk, not an unsaved buffer of it; the header's **Live preview** button, or Back, returns to your buffer.
 
 **Browser shows nothing or "Loading..."**
 - Make sure `kitehost.nvim` v2.0.0 or newer is installed and loadable: `:lua require("kitehost")`
