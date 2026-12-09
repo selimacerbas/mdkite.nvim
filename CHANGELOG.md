@@ -4,6 +4,8 @@ All notable changes to this project; versions follow SemVer. From `[Unreleased]`
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-09
+
 ### Added
 
 - The preview's header names the file the page shows, as a path from the working directory when the file sits below it, else by its name. The name is written beside the content with every update and read with it, so it follows a `:MdKite start` or `:MdKite refresh` from another buffer and a second Neovim joining in takeover mode. Thanks @gogongxt (#39).
@@ -289,7 +291,8 @@ Complete rewrite from `mermaid-playground.nvim` to `markdown-preview.nvim`.
 }
 ```
 
-[Unreleased]: https://github.com/selimacerbas/mdkite.nvim/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/selimacerbas/mdkite.nvim/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/selimacerbas/mdkite.nvim/releases/tag/v2.2.0
 [2.1.0]: https://github.com/selimacerbas/mdkite.nvim/releases/tag/v2.1.0
 [2.0.0]: https://github.com/selimacerbas/mdkite.nvim/releases/tag/v2.0.0
 [1.10.0]: https://github.com/selimacerbas/markdown-preview.nvim/releases/tag/v1.10.0
