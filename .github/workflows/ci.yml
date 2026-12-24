@@ -56,7 +56,7 @@ jobs:
         with:
           tag: ${{ env.KITEHOST_FLOOR }}
           sha: ${{ env.KITEHOST_FLOOR_SHA }}
-      - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
         with:
           neovim: true
           version: ${{ matrix.nvim }}
@@ -99,7 +99,7 @@ jobs:
         with:
           tag: ${{ env.KITEHOST_FLOOR }}
           sha: ${{ env.KITEHOST_FLOOR_SHA }}
-      - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
         with:
           neovim: true
           version: v0.10.0
@@ -134,7 +134,7 @@ jobs:
         with:
           tag: ${{ env.KITEHOST_FLOOR }}
           sha: ${{ env.KITEHOST_FLOOR_SHA }}
-      - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
         with:
           neovim: true
           version: v0.9.5
@@ -167,7 +167,7 @@ jobs:
           ref: main
           path: kitehost-rtp
           persist-credentials: false
-      - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
         with:
           neovim: true
           version: stable
@@ -200,7 +200,7 @@ jobs:
         with:
           tag: ${{ env.KITEHOST_FLOOR }}
           sha: ${{ env.KITEHOST_FLOOR_SHA }}
-      - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
         with:
           neovim: true
           version: stable
@@ -423,7 +423,7 @@ jobs:
         with:
           tag: ${{ env.KITEHOST_FLOOR }}
           sha: ${{ env.KITEHOST_FLOOR_SHA }}
-      - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
         with:
           neovim: true
           version: stable
